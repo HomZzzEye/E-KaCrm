@@ -9,7 +9,7 @@ const STAGES = ['لسه ما اتكلمناش', 'ما وصلناش لصاحب ا
 const MARKS = ['○', '1', '2', '3', '4', '5', '✓', '⏸', '✕'];
 const TERMINAL = ['اتسجل في البوت', 'رفض'];
 const HOT = ['مهتم', 'وافق على التجربة'];
-const OUTCOMES = ['ما ردش', 'مشغول', 'رقم غلط', 'كلمت الموظف', 'كلمت صاحب القرار', 'مهتم', 'وافق على التجربة', 'مؤجل', 'رفض'];
+const OUTCOMES = ['ما ردش', 'مشغول', 'رقم غلط', 'كلمت الموظف', 'كلمت صاحب القرار', 'اتكلمنا', 'اتأجل الميعاد', 'مهتم', 'وافق على التجربة', 'مؤجل', 'رفض'];
 const TYPES = ['مطعم', 'صيدلية', 'سوبرماركت', 'فاكهة', 'جزارة', 'حلويات', 'كافيه', 'تاني'];
 const REASONS = ['عندنا طيارين', 'التوصيل غالي', 'طلباتنا قليلة', 'مش فاضي دلوقتي', 'جرب حد قبل كده', 'صاحب القرار مش موافق', 'تاني'];
 const QUAL = [
@@ -58,6 +58,7 @@ const DAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', '�
 const startOfDay = (d = new Date()) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 const endOfDay = (d = new Date()) => { const x = new Date(d); x.setHours(23, 59, 59, 999); return x; };
 const at = (daysAhead, h, m = 0) => { const x = new Date(); x.setDate(x.getDate() + daysAhead); x.setHours(h, m, 0, 0); return x; };
+function fmtFull(iso) { if (!iso) return ''; const d = new Date(iso); return `${DAYS[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()} · ${hm(d)}`; }
 function hm(d) { let h = d.getHours(); const m = d.getMinutes(); const ap = h < 12 ? 'ص' : 'م'; h = h % 12 || 12; return `${h}${m ? ':' + String(m).padStart(2, '0') : ''}${ap}`; }
 function fmtWhen(iso) {
   if (!iso) return '';
@@ -316,20 +317,22 @@ function viewShop(id) {
   const gq = encodeURIComponent(`${s.name} ${s.mall} حدائق أكتوبر`);
   const gUrl = s.google_maps_url || `https://www.google.com/maps/search/?api=1&query=${gq}`;
   const canEdit = myShop(s);
+  const entry = (a) => `<div class="cm"><div class="cm-h"><b>${esc(chanLabel(a.channel))}${a.outcome ? ' — ' + esc(a.outcome) : ''}${a.stage_after && a.stage_after !== a.stage_before ? ` <span class="muted small">← ${esc(a.stage_after)}</span>` : ''}</b><span class="muted small">${esc(fmtFull(a.happened_at))}</span></div>${a.note_text ? `<div class="cm-t">${esc(a.note_text)}</div>` : ''}<div class="muted small">${esc(profileName(a.user_id))}${a.next_step_set ? ` · الجاية: ${esc(a.next_step_set)} ${esc(fmtWhen(a.next_step_at_set))}` : ''}${a.pending ? ' · مستني يتبعت' : ''}</div></div>`;
   return `${topBar(esc(s.name), true)}<main class="page">
-    <div class="row between">${pill(s.stage)}<span class="muted small">${s.assigned_to ? 'مع: ' + esc(profileName(s.assigned_to)) : 'من غير مندوب'}</span></div>
-    ${TERMINAL.includes(s.stage) ? (s.stage === 'رفض' ? `<div class="card muted">السبب: ${esc(s.loss_or_defer_reason || '')}</div>` : '') : `<div class="card next-line ${d.cls === 'late' ? 'late' : ''}"><b>الخطوة الجاية:</b> ${esc(s.next_step || '—')} — ${esc(fmtWhen(s.next_step_at))}</div>`}
-    ${s.agreed_launch_date ? `<div class="muted small">تاريخ التشغيل: <span class="num">${esc(s.agreed_launch_date)}</span></div>` : ''}
-    <div class="grid2">
-      ${c ? `<a class="btn primary" href="tel:${esc(c.phone_normalized)}" data-call="${esc(id)}">${ICON.phone} اتصل</a><button class="btn wa" data-wa="${esc(id)}">واتساب</button>` : `<button class="btn primary" data-addcontact="${esc(id)}">ضيف رقم</button><span></span>`}
-      ${canEdit ? `<button class="btn" data-result="${esc(id)}">سجّل نتيجة</button><button class="btn" data-stage="${esc(id)}">غيّر المرحلة</button>` : ''}
+    <div class="card hero">
+      <div class="row between">${pill(s.stage)}<span class="muted small">${s.assigned_to ? 'مع: ' + esc(profileName(s.assigned_to)) : 'من غير مندوب'}</span></div>
+      <div class="muted" style="margin-top:6px">${esc(s.mall)} · ${esc(s.shop_type)}</div>
+      ${c ? `<div class="muted small" style="margin-top:10px">${esc(c.name || 'الرقم')}${c.name ? ' · ' + esc(c.role) : ''}</div><div class="phone-big">${phoneHtml(c.phone_normalized)}</div>` : '<div class="warn-box" style="margin-top:10px">مفيش رقم لسه</div>'}
+      <div class="grid2" style="margin-top:10px">${c ? `<a class="btn primary" href="tel:${esc(c.phone_normalized)}" data-call="${esc(id)}">${ICON.phone} اتصل</a><button class="btn wa" data-wa="${esc(id)}">واتساب</button>` : `<button class="btn primary" data-addcontact="${esc(id)}">ضيف رقم</button><span></span>`}</div>
     </div>
+    ${TERMINAL.includes(s.stage) ? (s.stage === 'رفض' ? `<div class="card muted">السبب: ${esc(s.loss_or_defer_reason || '')}</div>` : '') : `<div class="card next-line ${d.cls === 'late' ? 'late' : ''}"><div class="muted small">الخطوة الجاية</div><b>${esc(s.next_step || '—')}</b> — ${esc(fmtWhen(s.next_step_at))}</div>`}
+    ${s.agreed_launch_date ? `<div class="muted small">تاريخ التشغيل: <span class="num">${esc(s.agreed_launch_date)}</span></div>` : ''}
+    ${canEdit ? `<button class="btn primary block" data-comment="${esc(id)}">اكتب كومنت</button><div class="grid2"><button class="btn" data-result="${esc(id)}">سجّل نتيجة</button><button class="btn" data-stage="${esc(id)}">غيّر المرحلة</button></div>` : ''}
+    <div class="card"><h2>الكومنتات والسجل</h2>${acts.length || s.legacy_notes ? `${acts.map(entry).join('')}${s.legacy_notes ? `<div class="cm"><div class="cm-h"><b>من نوشن (قبل التطبيق)</b></div><div class="cm-t">${esc(s.legacy_notes)}</div></div>` : ''}` : '<div class="muted">لسه مفيش كومنتات.</div>'}</div>
     ${isOwner() ? `<label class="f">المندوب<select class="in" data-assign="${esc(id)}"><option value="">من غير مندوب</option>${S.profiles.filter((p) => p.approved).map((p) => `<option value="${esc(p.id)}" ${s.assigned_to === p.id ? 'selected' : ''}>${esc(p.full_name || p.email)}</option>`).join('')}</select></label>` : ''}
     <div class="card"><h2>الأرقام</h2>${cs.map((x) => `<div class="row between" style="padding:4px 0"><span>${esc(x.name || 'بدون اسم')} <span class="muted small">(${esc(x.role)})</span></span><a href="tel:${esc(x.phone_normalized)}" data-call="${esc(id)}">${phoneHtml(x.phone_normalized)}</a></div>`).join('') || '<div class="muted">مفيش أرقام</div>'}${canEdit ? `<button class="btn" style="margin-top:8px" data-addcontact="${esc(id)}">+ رقم تاني</button>` : ''}</div>
-    <div class="card"><h2>البيانات</h2><div class="muted small">${esc(s.mall)} · ${esc(s.shop_type)}</div>${QUAL.map(([k, l]) => `<div class="row between" style="padding:4px 0"><span class="muted small">${esc(l)}</span><span>${esc(s[k] || 'لسه')}</span></div>`).join('')}${canEdit ? `<button class="btn" style="margin-top:8px" data-qual="${esc(id)}">عدّل البيانات</button>` : ''}</div>
+    <div class="card"><h2>البيانات</h2>${QUAL.map(([k, l]) => `<div class="row between" style="padding:4px 0"><span class="muted small">${esc(l)}</span><span>${esc(s[k] || 'لسه')}</span></div>`).join('')}${canEdit ? `<button class="btn" style="margin-top:8px" data-qual="${esc(id)}">عدّل البيانات</button>` : ''}</div>
     <div class="card"><h2>جوجل</h2><div>${esc(s.google_note || 'لسه محدش كتب ملاحظة')}</div>${s.google_checked_at ? `<div class="muted small">اتشاف يوم <span class="num">${esc(s.google_checked_at)}</span></div>` : ''}<div class="row" style="margin-top:8px"><a class="btn" href="${esc(gUrl)}" target="_blank" rel="noopener">افتح في جوجل</a>${canEdit ? `<button class="btn" data-gnote="${esc(id)}">اكتب ملاحظة</button>` : ''}</div></div>
-    ${s.legacy_notes ? `<div class="card"><h2>ملاحظات قديمة من نوشن</h2><div class="small" style="white-space:pre-wrap">${esc(s.legacy_notes)}</div></div>` : ''}
-    <div class="card"><h2>النشاط</h2>${acts.length ? `<div class="timeline">${acts.map((a) => `<div class="t-item"><b>${esc(chanLabel(a.channel))}${a.outcome ? ' — ' + esc(a.outcome) : ''}</b>${a.stage_after && a.stage_after !== a.stage_before ? ` <span class="muted small">← ${esc(a.stage_after)}</span>` : ''}<div class="small">${esc(a.note_text || '')}${a.next_step_set ? ` <span class="muted">الجاية: ${esc(a.next_step_set)} ${esc(fmtWhen(a.next_step_at_set))}</span>` : ''}</div><div class="muted small">${esc(profileName(a.user_id))} · ${esc(fmtWhen(a.happened_at))}${a.pending ? ' · مستني يتبعت' : ''}</div></div>`).join('')}</div>` : '<div class="muted">لسه ما اتكلمناش. دي أول مكالمة.</div>'}</div>
   </main>`;
 }
 const chanLabel = (c) => ({ call: 'مكالمة', whatsapp: 'واتساب', visit: 'زيارة', note: 'ملاحظة', stage_change: 'تغيير مرحلة', assignment: 'تحويل', import: 'استيراد' }[c] || c);
@@ -414,7 +417,7 @@ function renderQueue(open) {
     html = `<div class="row between"><b>الطابور</b><button class="icon-btn" data-act="close-queue" aria-label="قفل">✕</button></div><div class="empty"><h2>خلصت الطابور 👏</h2><div><span class="num">${total}</span> محل النهارده</div><button class="btn primary" data-act="close-queue">رجوع</button></div>`;
     ls.del('eka_queue');
   } else {
-    const d = dueInfo(s); const c = primaryContact(s.id); const last = (S.acts[s.id] || [])[0];
+    const d = dueInfo(s); const c = primaryContact(s.id); const last = (S.acts[s.id] || [])[0]; const lastNote = (S.acts[s.id] || []).find((a) => a.note_text);
     html = `<div class="row between"><span><bdi class="num">${Q.idx + 1}</bdi> من <bdi class="num">${total}</bdi></span><button class="icon-btn" data-act="close-queue" aria-label="قفل">✕</button></div>
       <div class="progress"><i style="width:${((Q.idx) / total) * 100}%"></i></div>
       <div class="row between">${pill(s.stage)}<span class="tag ${d.cls}">${esc(d.text)}</span></div>
@@ -424,10 +427,12 @@ function renderQueue(open) {
       ${last ? `<div class="muted small">آخر مرة: ${esc(last.outcome || chanLabel(last.channel))} — ${esc(fmtWhen(last.happened_at))}</div>` : s.no_answer_streak ? `<div class="muted small">ما ردش <span class="num">${s.no_answer_streak}</span> مرات</div>` : ''}
       ${s.google_note ? `<div class="warn-box small">جوجل: ${esc(s.google_note)}</div>` : ''}
       ${c ? `<div class="card"><div class="muted small">${esc(c.name || '')} ${c.name ? '· ' : ''}${esc(c.role)}</div><div class="phone-big">${phoneHtml(c.phone_normalized)}</div></div>` : '<div class="warn-box">مفيش رقم للمحل ده</div>'}
+      ${lastNote ? `<div class="card"><div class="muted small">آخر كومنت · ${esc(fmtFull(lastNote.happened_at))}</div><div style="white-space:pre-wrap">${esc(lastNote.note_text)}</div></div>` : (s.legacy_notes ? `<div class="card"><div class="muted small">من نوشن</div><div class="small" style="white-space:pre-wrap">${esc(s.legacy_notes.slice(0, 220))}${s.legacy_notes.length > 220 ? '…' : ''}</div></div>` : '')}
       <div class="q-actions">
         ${c ? `<a class="btn primary" href="tel:${esc(c.phone_normalized)}" data-call="${esc(s.id)}">${ICON.phone} اتصل</a><button class="btn wa" data-wa="${esc(s.id)}">واتساب</button>` : `<button class="btn primary" data-addcontact="${esc(s.id)}">ضيف رقم</button><span></span>`}
       </div>
-      <div class="row between"><button class="btn ghost" data-act="q-skip">تخطي</button><button class="btn ghost" data-shop="${esc(s.id)}">التفاصيل</button><button class="btn ghost" data-result="${esc(s.id)}">سجّل من غير مكالمة</button></div>`;
+      <button class="btn block" data-comment="${esc(s.id)}">اكتب كومنت</button>
+      <div class="row between"><button class="btn ghost" data-act="q-skip">تخطي</button><button class="btn ghost" data-shop="${esc(s.id)}">التفاصيل</button><button class="btn ghost" data-result="${esc(s.id)}">سجّل نتيجة</button></div>`;
     if (!S.acts[s.id] && navigator.onLine) loadActs(s.id).then(() => { if (Q && Q.ids[Q.idx] === s.id && $('.screen')) renderQueue(); });
   }
   const scr = $('.screen');
@@ -446,6 +451,8 @@ function suggestion(s, outcome) {
     case 'رقم غلط': return { stage: cur, step: 'هات رقم صح من المحل', when: visit };
     case 'كلمت الموظف': return { stage: up('ما وصلناش لصاحب القرار'), step: 'كلم صاحب القرار', when: tmr };
     case 'كلمت صاحب القرار': return { stage: up('اتكلمنا'), step: 'رن تاني', when: at(2, 20, 30), qual: true };
+    case 'اتكلمنا': return { stage: cur, step: s.next_step || 'رن تاني', when: s.next_step_at ? new Date(s.next_step_at) : tmr };
+    case 'اتأجل الميعاد': return { stage: cur, step: s.next_step || 'رن تاني', when: tmr, hint: 'الميعاد اتأجل: اختار الميعاد الجديد تحت' };
     case 'مهتم': return { stage: up('مهتم'), step: 'ابعت التفاصيل واتساب وحدد زيارة عقد', when: at(2, 20, 30), qual: true };
     case 'وافق على التجربة': return { stage: 'وافق على التجربة', step: 'زيارة عقد', when: visit, needDate: true };
     case 'مؤجل': return { stage: 'مؤجل', step: 'نرجعله', when: at(14, 20, 30), needDate: true, reason: true };
@@ -455,35 +462,43 @@ function suggestion(s, outcome) {
 }
 function openResult(shopId, channel = 'call', presetOutcome) {
   const s = S.shops.find((x) => x.id === shopId); if (!s) return;
-  const R = { shopId, channel, outcome: presetOutcome || '', stage: s.stage, step: '', when: null, reason: '', launch: '', qual: {}, note: '' };
+  const R = { shopId, channel, outcome: presetOutcome || '', stage: s.stage, step: s.next_step || '', when: s.next_step_at || null, reason: '', launch: '', qual: {}, note: '' };
   const el = openLayer('<div id="rs"></div>');
+  const calcOk = () => {
+    const hasNote = (R.note || '').trim().length > 0;
+    const needLaunch = R.stage === 'مضى';
+    if (!R.outcome && !hasNote) return false;
+    if (TERMINAL.includes(R.stage)) return R.stage !== 'رفض' || !!R.reason;
+    return !!(R.step && R.when && (!needLaunch || R.launch));
+  };
   const draw = () => {
     const sg = R.outcome ? suggestion(s, R.outcome) : null;
     const missing = QUAL.filter(([k]) => !s[k]);
     const needLaunch = R.stage === 'مضى';
-    const ok = R.outcome ? (TERMINAL.includes(R.stage) ? (R.stage !== 'رفض' || R.reason) : (R.step && R.when && (!needLaunch || R.launch))) : false;
+    const title = channel === 'note' ? 'اكتب كومنت' : channel === 'visit' ? 'الزيارة كانت إزاي؟' : channel === 'whatsapp' ? 'بعت واتساب — حصل إيه؟' : 'حصل إيه؟';
     $('#rs', el).innerHTML = `
-      <h3>${channel === 'visit' ? 'الزيارة كانت إزاي؟' : channel === 'whatsapp' ? 'بعت واتساب — حصل إيه؟' : 'حصل إيه؟'} <span class="muted small">${esc(s.name)}</span></h3>
+      <h3>${title} <span class="muted small">${esc(s.name)}</span></h3>
+      <label class="f"><span class="muted small">الكومنت — اكتب اللي حصل بكلامك</span><textarea class="in note-in" id="rs-note" rows="4" placeholder="مثلًا: كنا متفقين على مقابلة النهارده، كلمته قال خليها بكرة…">${esc(R.note)}</textarea></label>
+      <div class="muted small" style="margin-top:6px">النتيجة (لو عايز، مش لازم)</div>
       <div class="grid2">${OUTCOMES.map((o) => `<button class="chip ${R.outcome === o ? 'on' : ''}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div>
-      ${sg ? `
-        ${sg.hint ? `<div class="warn-box small">${esc(sg.hint)}</div>` : ''}
-        <div class="row between"><span class="muted small">المرحلة</span><span>${pill(R.stage)} <button class="btn ghost small" data-act="rs-stage">غيّر</button></span></div>
-        ${needLaunch ? `<label class="f">تاريخ التشغيل المتفق عليه<input class="in num" type="date" id="rs-launch" value="${esc(R.launch)}"></label>` : ''}
-        ${R.stage === 'رفض' || sg.reason ? `<div class="f"><span class="muted small">السبب</span><div class="chips">${REASONS.map((r) => `<button class="chip ${R.reason === r ? 'on' : ''}" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>` : ''}
-        ${TERMINAL.includes(R.stage) ? '' : `
-        <div class="card"><div class="muted small">الخطوة الجاية</div><input class="in" id="rs-step" value="${esc(R.step)}" style="margin:6px 0">
-          <div class="chips">${[['الليلة', tonight()], ['بكرة', at(1, 20, 30)], ['بعد 3 أيام', at(3, 20, 30)], ['الأسبوع الجاي', at(7, 20, 30)]].map(([l, d]) => `<button class="chip ${R.when && Math.abs(new Date(R.when) - d) < 60e3 ? 'on' : ''}" data-when="${d.toISOString()}">${l}</button>`).join('')}</div>
-          <input class="in num" type="datetime-local" id="rs-when" value="${R.when ? toLocalInput(R.when) : ''}" style="margin-top:8px">
-          <div class="small" style="margin-top:4px">${R.when ? '<b>' + esc(fmtWhen(R.when)) + '</b>' : '<span class="err">اختار ميعاد</span>'}</div></div>`}
-        <details ${sg.qual && missing.length ? 'open' : ''}><summary>تفاصيل${missing.length ? ` (ناقص <span class="num">${missing.length}</span>)` : ''}</summary>
-          ${missing.slice(0, sg.qual ? 2 : 6).map(([k, l, opts]) => `<div class="f" style="margin-bottom:10px"><span class="muted small">${esc(l)}</span><div class="chips">${opts.map((o) => `<button class="chip ${R.qual[k] === o ? 'on' : ''}" data-q="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`).join('')}
-          <label class="f">ملاحظة قصيرة<input class="in" id="rs-note" value="${esc(R.note)}" autocomplete="off"></label>
-        </details>` : ''}
-      <div class="pinned"><button class="btn primary block" data-act="rs-save" ${ok ? '' : 'disabled'}>${Q && Q.ids[Q.idx] === shopId ? 'حفظ والتالي' : 'حفظ'}</button></div>`;
+      ${sg && sg.hint ? `<div class="warn-box small">${esc(sg.hint)}</div>` : ''}
+      <div class="row between"><span class="muted small">المرحلة</span><span>${pill(R.stage)} <button class="btn ghost small" data-act="rs-stage">غيّر</button></span></div>
+      ${needLaunch ? `<label class="f">تاريخ التشغيل المتفق عليه<input class="in num" type="date" id="rs-launch" value="${esc(R.launch)}"></label>` : ''}
+      ${R.stage === 'رفض' || (sg && sg.reason) ? `<div class="f"><span class="muted small">السبب</span><div class="chips">${REASONS.map((r) => `<button class="chip ${R.reason === r ? 'on' : ''}" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>` : ''}
+      ${TERMINAL.includes(R.stage) ? '' : `
+      <div class="card"><div class="muted small">الخطوة الجاية والميعاد (سيبها زي ما هي لو مفيش تغيير)</div><input class="in" id="rs-step" value="${esc(R.step)}" style="margin:6px 0">
+        <div class="chips">${[['الليلة', tonight()], ['بكرة', at(1, 20, 30)], ['بعد 3 أيام', at(3, 20, 30)], ['الأسبوع الجاي', at(7, 20, 30)]].map(([l, d]) => `<button class="chip ${R.when && Math.abs(new Date(R.when) - d) < 60e3 ? 'on' : ''}" data-when="${d.toISOString()}">${l}</button>`).join('')}</div>
+        <input class="in num" type="datetime-local" id="rs-when" value="${R.when ? toLocalInput(R.when) : ''}" style="margin-top:8px">
+        <div class="small" style="margin-top:4px">${R.when ? '<b>' + esc(fmtWhen(R.when)) + '</b>' : '<span class="err">اختار ميعاد</span>'}</div></div>`}
+      ${missing.length ? `<details ${sg && sg.qual ? 'open' : ''}><summary>تفاصيل ناقصة (<span class="num">${missing.length}</span>)</summary>
+        ${missing.slice(0, sg && sg.qual ? 2 : 6).map(([k, l, opts]) => `<div class="f" style="margin-bottom:10px"><span class="muted small">${esc(l)}</span><div class="chips">${opts.map((o) => `<button class="chip ${R.qual[k] === o ? 'on' : ''}" data-q="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`).join('')}
+      </details>` : ''}
+      <div class="pinned"><button class="btn primary block" data-act="rs-save" ${calcOk() ? '' : 'disabled'}>${Q && Q.ids[Q.idx] === shopId ? 'حفظ والتالي' : 'حفظ'}</button></div>`;
   };
   el.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
-    if (t.dataset.o) { R.outcome = t.dataset.o; const sg = suggestion(s, R.outcome); R.stage = sg.stage; R.step = sg.step; R.when = sg.when ? sg.when.toISOString() : null; if (!sg.reason) R.reason = ''; draw(); }
+    if (t.dataset.o && R.outcome === t.dataset.o) { R.outcome = ''; R.stage = s.stage; R.step = s.next_step || ''; R.when = s.next_step_at || null; R.reason = ''; draw(); }
+    else if (t.dataset.o) { R.outcome = t.dataset.o; const sg = suggestion(s, R.outcome); R.stage = sg.stage; R.step = sg.step; R.when = sg.when ? sg.when.toISOString() : null; if (!sg.reason) R.reason = ''; draw(); }
     else if (t.dataset.when) { R.when = t.dataset.when; draw(); }
     else if (t.dataset.r) { R.reason = t.dataset.r; draw(); }
     else if (t.dataset.q) { R.qual[t.dataset.q] = R.qual[t.dataset.q] === t.dataset.v ? '' : t.dataset.v; draw(); }
@@ -491,8 +506,8 @@ function openResult(shopId, channel = 'call', presetOutcome) {
     else if (t.dataset.act === 'rs-save') { saveResult(s, R); }
   });
   el.addEventListener('input', (e) => {
-    if (e.target.id === 'rs-step') R.step = e.target.value;
-    if (e.target.id === 'rs-note') R.note = e.target.value;
+    if (e.target.id === 'rs-step') { R.step = e.target.value; const b = $('[data-act="rs-save"]', el); if (b) b.disabled = !calcOk(); }
+    if (e.target.id === 'rs-note') { R.note = e.target.value; const b = $('[data-act="rs-save"]', el); if (b) b.disabled = !calcOk(); }
     if (e.target.id === 'rs-launch') { R.launch = e.target.value; draw(); }
     if (e.target.id === 'rs-when' && e.target.value) { R.when = new Date(e.target.value).toISOString(); }
   });
@@ -611,7 +626,7 @@ function viewLogin(mode = 'in', msg = '') {
 
 /* ---------- events ---------- */
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-act],[data-tab],[data-shop],[data-call],[data-wa],[data-result],[data-stage],[data-qual],[data-gnote],[data-addcontact],[data-visit],[data-addmall],[data-filter],[data-approve],[data-theme-set],#a-mall .chip,#a-type .chip,#a-role .chip');
+  const t = e.target.closest('[data-act],[data-tab],[data-shop],[data-call],[data-wa],[data-result],[data-comment],[data-stage],[data-qual],[data-gnote],[data-addcontact],[data-visit],[data-addmall],[data-filter],[data-approve],[data-theme-set],#a-mall .chip,#a-type .chip,#a-role .chip');
   if (!t) return;
   const d = t.dataset;
   if (t.closest('#a-mall,#a-type,#a-role') && t.classList.contains('chip')) { pickChip(t.parentElement, t); dupCheck(); return; }
@@ -619,6 +634,7 @@ document.addEventListener('click', async (e) => {
   if (d.tab) { S.tab = d.tab; S.view = null; while (layers.length) closeLayer(); render(); window.scrollTo(0, 0); return; }
   if (d.shop) { if (layers.length && t.closest('.screen')) { closeLayer(); Q = null; } S.view = 'shop:' + d.shop; history.pushState({ v: 1 }, ''); render(); window.scrollTo(0, 0); return; }
   if (d.wa) return openWa(d.wa);
+  if (d.comment) return openResult(d.comment, 'note');
   if (d.result) return openResult(d.result, 'call');
   if (d.visit) return openResult(d.visit, 'visit');
   if (d.stage) return openStageChange(d.stage);

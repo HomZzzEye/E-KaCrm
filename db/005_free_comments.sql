@@ -1,0 +1,1 @@
+-- applied directly in Supabase: extra outcomes (اتكلمنا, اتأجل الميعاد) and log_result keeps the no-answer streak when no outcome is chosen
