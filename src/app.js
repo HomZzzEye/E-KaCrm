@@ -9,7 +9,7 @@ const STAGES = ['لسه ما اتكلمناش', 'ما وصلناش لصاحب ا
 const MARKS = ['○', '1', '2', '3', '4', '5', '✓', '⏸', '✕'];
 const TERMINAL = ['اتسجل في البوت', 'رفض'];
 const HOT = ['مهتم', 'وافق على التجربة'];
-const OUTCOMES = ['ما ردش', 'مشغول', 'رقم غلط', 'كلمت الموظف', 'كلمت صاحب القرار', 'اتكلمنا', 'اتأجل الميعاد', 'مهتم', 'وافق على التجربة', 'مؤجل', 'رفض'];
+const OUTCOMES = ['ما ردش', 'مشغول', 'رقم مقفول', 'رقم غلط', 'كلمني بعد شوية', 'كلمت الموظف', 'كلمت صاحب القرار', 'اتكلمنا', 'اتأجل الميعاد', 'مهتم', 'وافق على التجربة', 'مؤجل', 'رفض'];
 const TYPES = ['مطعم', 'صيدلية', 'سوبرماركت', 'فاكهة', 'جزارة', 'حلويات', 'كافيه', 'تاني'];
 const REASONS = ['عندنا طيارين', 'التوصيل غالي', 'طلباتنا قليلة', 'مش فاضي دلوقتي', 'جرب حد قبل كده', 'صاحب القرار مش موافق', 'تاني'];
 const QUAL = [
@@ -90,9 +90,37 @@ function dueInfo(s) {
   if (t <= endOfDay()) return { cls: 'today', text: s.stage === 'لسه ما اتكلمناش' ? 'لسه ما اتكلمناش' : `النهارده ${hm(t)}`, rank: 2 };
   return { cls: 'future', text: fmtWhen(s.next_step_at), rank: 5 };
 }
-function queueShops() {
-  return S.shops.filter((s) => myShop(s) && !TERMINAL.includes(s.stage) && dueInfo(s).rank <= 2)
-    .sort((a, b) => dueInfo(a).rank - dueInfo(b).rank || new Date(a.next_step_at || 0) - new Date(b.next_step_at || 0));
+const NEEDNUM = 'دوّر على رقم تاني';
+const CALLBACK = 'كلمه كمان شوية';
+const hasPhone = (s) => contactsOf(s.id).some((c) => c.phone_normalized);
+const needNum = (s) => !['مضى', 'اتسجل في البوت', 'رفض'].includes(s.stage) && (!hasPhone(s) || s.next_step === NEEDNUM);
+const touchedToday = (s) => !!s.last_activity_at && new Date(s.last_activity_at) >= startOfDay();
+const pendingToday = (s) => !!s.next_step_at && !!s.last_activity_at && new Date(s.next_step_at) > new Date(s.last_activity_at) && new Date(s.next_step_at) <= endOfDay();
+const doneToday = (s) => touchedToday(s) && !pendingToday(s);
+const skipIds = () => { const k = ls.get('eka_skip', null); return k && k.day === new Date().toDateString() ? k.ids : []; };
+function tabLists() {
+  const all = S.shops.filter((s) => myShop(s));
+  const mine = all.filter((s) => !TERMINAL.includes(s.stage));
+  const skip = new Set(skipIds());
+  const byDue = (a, b) => dueInfo(a).rank - dueInfo(b).rank || new Date(a.next_step_at || 0) - new Date(b.next_step_at || 0);
+  const need = mine.filter(needNum);
+  const rest = mine.filter((s) => !needNum(s));
+  const done = rest.filter(doneToday).sort((a, b) => new Date(b.last_activity_at) - new Date(a.last_activity_at));
+  const todo = rest.filter((s) => !doneToday(s) && dueInfo(s).rank <= 2).sort(byDue);
+  const next = todo.filter((s) => !skip.has(s.id));
+  const skipped = todo.filter((s) => skip.has(s.id));
+  const follow = rest.filter((s) => s.next_step_at && new Date(s.next_step_at) > endOfDay()).sort((a, b) => new Date(a.next_step_at) - new Date(b.next_step_at));
+  const called = all.filter(touchedToday).length;
+  const total = called + todo.filter((s) => !touchedToday(s)).length;
+  const allSorted = [...mine].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  return { next, done, skipped, follow, need, all: allSorted, called, total };
+}
+const queueShops = () => tabLists().next;
+function finalWhen(s, when, outcome) {
+  if (outcome === 'كلمني بعد شوية') return when || new Date(Date.now() + 5 * 60e3).toISOString();
+  if (when) return when;
+  const cur = s.next_step_at ? new Date(s.next_step_at) : null;
+  return !cur || cur <= endOfDay() ? at(1, 20, 30).toISOString() : undefined;
 }
 
 /* ---------- cache + outbox ---------- */
@@ -148,10 +176,10 @@ function applyLog(p) {
   if (TERMINAL.includes(after)) { s.next_step = null; s.next_step_at = null; } else { if (p.next_step) s.next_step = p.next_step; if (p.next_step_at) s.next_step_at = p.next_step_at; }
   if (p.reason) s.loss_or_defer_reason = p.reason;
   if (p.launch_date) s.agreed_launch_date = p.launch_date;
-  s.no_answer_streak = p.outcome === 'ما ردش' ? (s.no_answer_streak || 0) + 1 : ['مشغول', 'رقم غلط'].includes(p.outcome) ? s.no_answer_streak : 0;
+  s.no_answer_streak = p.outcome === 'ما ردش' ? (s.no_answer_streak || 0) + 1 : (!p.outcome || ['مشغول', 'رقم غلط', 'رقم مقفول', 'كلمني بعد شوية'].includes(p.outcome)) ? s.no_answer_streak : 0;
   if (!s.assigned_to) s.assigned_to = me();
   QUAL.forEach(([k]) => { if (p[k]) s[k] = p[k]; });
-  s.last_activity_at = p.happened_at;
+  if (p.channel !== 'note') s.last_activity_at = p.happened_at;
 }
 
 /* ---------- data load ---------- */
@@ -250,22 +278,36 @@ function ring(done, target) {
   const p = Math.min(1, target ? done / target : 0); const r = 26; const c = 2 * Math.PI * r;
   return `<svg class="ring" viewBox="0 0 64 64" aria-label="مضى ${done} من ${target}"><circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--surface2)" stroke-width="7"/><circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--accent)" stroke-width="7" stroke-dasharray="${c * p} ${c}" transform="rotate(-90 32 32)" stroke-linecap="round"/><text x="32" y="37" text-anchor="middle" font-size="15" font-weight="700" fill="currentColor">${done}</text></svg>`;
 }
+const SUBS = [['next', 'هكلمهم'], ['done', 'كلمتهم'], ['skipped', 'اتخطّيت'], ['follow', 'فولو أب'], ['need', 'محتاج رقم'], ['all', 'الكل']];
+function rowShop(s, sub) {
+  const c = primaryContact(s.id); const d = dueInfo(s);
+  let line;
+  if (sub === 'done') line = `اتكلمنا ${hm(new Date(s.last_activity_at))} — ${s.next_step ? esc(s.next_step) + ' · ' + esc(fmtWhen(s.next_step_at)) : ''}`;
+  else if (sub === 'need') line = c ? 'محتاج رقم تاني' : 'مفيش رقم — شغل ميداني';
+  else if (s.next_step === CALLBACK) line = `طلب تكلمه تاني — ${esc(fmtWhen(s.next_step_at))}`;
+  else line = `${esc(s.next_step || 'مفيش خطوة جاية')} — ${esc(d.text)}`;
+  return `<div class="card shop-card" data-open="${esc(s.id)}">
+    <div class="row between"><span class="name">${esc(s.name)}</span>${pill(s.stage)}</div>
+    <div class="muted small">${esc(s.mall)} · ${esc(s.shop_type)}${c ? ' · ' + phoneHtml(c.phone_normalized) : ''}</div>
+    <div class="next-line ${d.cls === 'late' && sub === 'next' ? 'late' : ''}">${line}</div>
+  </div>`;
+}
 function viewToday() {
   const r = activeRound();
   const inRound = r ? S.shops.filter((s) => s.round_id === r.id) : S.shops;
   const signed = inRound.filter((s) => ['مضى', 'اتسجل في البوت'].includes(s.stage)).length;
-  const mine = S.shops.filter((s) => myShop(s) && !TERMINAL.includes(s.stage));
-  const late = mine.filter((s) => dueInfo(s).cls === 'late' || dueInfo(s).cls === 'none').length;
-  const cool = mine.filter((s) => dueInfo(s).cls === 'cool').length;
-  const today = mine.filter((s) => dueInfo(s).cls === 'today').length;
-  const q = queueShops();
+  const L = tabLists();
+  const sub = SUBS.some(([k]) => k === S.sub) ? S.sub : 'next';
+  const list = L[sub];
   const daysLeft = r ? Math.max(0, Math.ceil((endOfDay(new Date(r.end_date)) - new Date()) / 864e5)) : null;
-  return `${topBar('النهارده')}<main class="page">
+  const canStart = (sub === 'next' || sub === 'skipped') && list.length;
+  return `${topBar('<img class="logo" src="logo.png" alt="E-KaCrm">')}<main class="page">
     <div class="card row">${ring(signed, r?.min_target || 10)}<div class="grow"><h2>${r ? esc(r.name) : 'مفيش جولة شغالة'}</h2>
-      <div class="muted small">${r ? `مضى <b class="num">${signed}</b> من <b class="num">${r.min_target}</b> · الهدف <span class="num">${r.stretch_target}</span> · فاضل <span class="num">${daysLeft}</span> يوم` : isOwner() ? 'اعمل جولة من «المزيد»' : 'صاحب الشغل لسه ما فتحش جولة'}</div></div></div>
-    <div class="counters"><div class="counter c-late"><b class="num">${late}</b>متأخر</div><div class="counter c-today"><b class="num">${today}</b>النهارده</div><div class="counter c-cool"><b class="num">${cool}</b>بيبرد</div></div>
-    <button class="btn primary block" data-act="queue" ${q.length ? '' : 'disabled'}>ابدأ المكالمات — <bdi class="num">${q.length}</bdi></button>
-    ${q.length ? `<div class="muted small">الجايين في الطابور</div>${q.slice(0, 3).map((s) => shopCard(s)).join('')}` : `<div class="empty">خلصت كل حاجة النهارده<div class="row"><button class="btn" data-act="add">ضيف محل</button><button class="btn" data-tab="malls">افتح الخريطة</button></div></div>`}
+      <div class="muted small">${r ? `مضى <b class="num">${signed}</b> من <b class="num">${r.min_target}</b> · الهدف <span class="num">${r.stretch_target}</span> · فاضل <span class="num">${daysLeft}</span> يوم` : isOwner() ? 'اعمل جولة من «المزيد»' : 'صاحب الشغل لسه ما فتحش جولة'}</div>
+      <div style="margin-top:6px">كلمت <b class="num big">${L.called}</b> من <b class="num">${L.total}</b> النهارده</div></div></div>
+    <div class="tabs-scroll">${SUBS.map(([k, l]) => `<button class="chip ${sub === k ? 'on' : ''}" data-sub="${k}">${l} <bdi class="num">${L[k].length}</bdi></button>`).join('')}</div>
+    ${canStart ? `<button class="btn primary block" data-act="queue">ابدأ من أول واحد</button>` : ''}
+    ${list.length ? `<div class="list2">${list.map((s) => rowShop(s, sub)).join('')}</div>` : `<div class="empty">${sub === 'next' ? 'مفيش حد مستني دلوقتي 👏' : 'مفيش هنا حاجة'}<div class="row"><button class="btn" data-act="add">ضيف محل</button></div></div>`}
   </main>`;
 }
 function viewList() {
@@ -397,58 +439,93 @@ function checkPending() {
   if (age < 2500) return;
   ls.del('eka_pending');
   if (age > 3 * 3600e3) return;
+  if (Q && $('.screen') && Q.ids[Q.idx] === p.shopId) { if (QR && QR.shopId === p.shopId) QR.called = true; setTimeout(() => $('#qr-note')?.focus(), 200); return; }
   if (!$('.sheet')) openResult(p.shopId, p.channel);
 }
 
 let Q = null; // { ids, idx }
-function startQueue() {
-  const saved = ls.get('eka_queue', null);
-  const ids = queueShops().map((s) => s.id);
-  if (saved && saved.day === new Date().toDateString() && saved.idx < saved.ids.length) Q = saved; else Q = { ids, idx: 0, day: new Date().toDateString() };
-  ls.set('eka_queue', Q); renderQueue(true);
-}
+let QR = null; // inline call state for the shop on screen
+function qrFor(s) { if (!QR || QR.shopId !== s.id) QR = { shopId: s.id, note: '', outcome: '', when: null, pick: false, called: false }; return QR; }
+function openCall(ids, id) { Q = { ids, idx: Math.max(0, ids.indexOf(id)), day: new Date().toDateString() }; QR = null; renderQueue(true); }
+function startQueue() { const L = tabLists(); const sub = S.sub === 'skipped' ? 'skipped' : 'next'; const ids = L[sub].map((s) => s.id); if (!ids.length) return toast('مفيش حد في القايمة دي'); openCall(ids, ids[0]); }
+function skipCurrent() { if (!Q) return; const id = Q.ids[Q.idx]; if (id) { const ids = skipIds(); if (!ids.includes(id)) ids.push(id); ls.set('eka_skip', { day: new Date().toDateString(), ids }); toast('اتنقل لـ «اتخطّيت»'); } nextInQueue(); }
+function nextInQueue() { if (!Q) return; Q.idx++; QR = null; renderQueue(); }
+const FOLLOWS = () => [['بكرة 8:30م', at(1, 20, 30)], ['بعد 3 أيام', at(3, 20, 30)], ['الأسبوع الجاي', at(7, 20, 30)]];
 function renderQueue(open) {
   if (!Q) return;
   while (Q.idx < Q.ids.length && !S.shops.find((s) => s.id === Q.ids[Q.idx])) Q.idx++;
-  ls.set('eka_queue', Q);
   const total = Q.ids.length; const s = S.shops.find((x) => x.id === Q.ids[Q.idx]);
+  const L = tabLists();
   let html;
   if (!s) {
-    html = `<div class="row between"><b>الطابور</b><button class="icon-btn" data-act="close-queue" aria-label="قفل">✕</button></div><div class="empty"><h2>خلصت الطابور 👏</h2><div><span class="num">${total}</span> محل النهارده</div><button class="btn primary" data-act="close-queue">رجوع</button></div>`;
-    ls.del('eka_queue');
+    html = `<div class="row between"><b>خلصت القايمة 👏</b><button class="icon-btn" data-act="close-queue" aria-label="قفل">✕</button></div><div class="empty"><h2><span class="num">${total}</span> محل عدّوا</h2><div>كلمت <span class="num">${L.called}</span> النهارده · اتخطّيت <span class="num">${L.skipped.length}</span></div><button class="btn primary" data-act="close-queue">رجوع</button></div>`;
   } else {
+    const R = qrFor(s);
     const d = dueInfo(s); const c = primaryContact(s.id); const last = (S.acts[s.id] || [])[0]; const lastNote = (S.acts[s.id] || []).find((a) => a.note_text);
-    html = `<div class="row between"><span><bdi class="num">${Q.idx + 1}</bdi> من <bdi class="num">${total}</bdi></span><button class="icon-btn" data-act="close-queue" aria-label="قفل">✕</button></div>
-      <div class="progress"><i style="width:${((Q.idx) / total) * 100}%"></i></div>
-      <div class="row between">${pill(s.stage)}<span class="tag ${d.cls}">${esc(d.text)}</span></div>
-      <h1 class="q-name">${esc(s.name)}</h1>
-      <div class="muted">${esc(s.mall)} · ${esc(s.shop_type)}</div>
-      ${s.next_step ? `<div class="small">المطلوب: <b>${esc(s.next_step)}</b></div>` : ''}
-      ${last ? `<div class="muted small">آخر مرة: ${esc(last.outcome || chanLabel(last.channel))} — ${esc(fmtWhen(last.happened_at))}</div>` : s.no_answer_streak ? `<div class="muted small">ما ردش <span class="num">${s.no_answer_streak}</span> مرات</div>` : ''}
-      ${s.google_note ? `<div class="warn-box small">جوجل: ${esc(s.google_note)}</div>` : ''}
-      ${c ? `<div class="card"><div class="muted small">${esc(c.name || '')} ${c.name ? '· ' : ''}${esc(c.role)}</div><div class="phone-big">${phoneHtml(c.phone_normalized)}</div></div>` : '<div class="warn-box">مفيش رقم للمحل ده</div>'}
-      ${lastNote ? `<div class="card"><div class="muted small">آخر كومنت · ${esc(fmtFull(lastNote.happened_at))}</div><div style="white-space:pre-wrap">${esc(lastNote.note_text)}</div></div>` : (s.legacy_notes ? `<div class="card"><div class="muted small">من نوشن</div><div class="small" style="white-space:pre-wrap">${esc(s.legacy_notes.slice(0, 220))}${s.legacy_notes.length > 220 ? '…' : ''}</div></div>` : '')}
-      <div class="q-actions">
-        ${c ? `<a class="btn primary" href="tel:${esc(c.phone_normalized)}" data-call="${esc(s.id)}">${ICON.phone} اتصل</a><button class="btn wa" data-wa="${esc(s.id)}">واتساب</button>` : `<button class="btn primary" data-addcontact="${esc(s.id)}">ضيف رقم</button><span></span>`}
+    const cbMode = R.outcome === 'كلمني بعد شوية';
+    const fw = finalWhen(s, R.when, R.outcome);
+    const canSave = !!(R.note.trim() || R.outcome || R.when) && !['رفض', 'مؤجل'].includes(R.outcome);
+    html = `<div class="row between"><span><bdi class="num">${Q.idx + 1}</bdi> من <bdi class="num">${total}</bdi> <span class="muted small">· كلمت <bdi class="num">${L.called}</bdi> النهارده</span></span><button class="icon-btn" data-act="close-queue" aria-label="قفل">✕</button></div>
+      <div class="progress"><i style="width:${(Q.idx / Math.max(1, total)) * 100}%"></i></div>
+      <div class="qgrid">
+      <div class="qcol">
+        <div class="row between">${pill(s.stage)}<span class="tag ${d.cls}">${esc(d.text)}</span></div>
+        <h1 class="q-name">${esc(s.name)}</h1>
+        <div class="muted">${esc(s.mall)} · ${esc(s.shop_type)}</div>
+        ${s.next_step ? `<div class="small">المطلوب: <b>${esc(s.next_step)}</b></div>` : ''}
+        ${last ? `<div class="muted small">آخر مرة: ${esc(last.outcome || chanLabel(last.channel))} — ${esc(fmtWhen(last.happened_at))}</div>` : s.no_answer_streak ? `<div class="muted small">ما ردش <span class="num">${s.no_answer_streak}</span> مرات</div>` : ''}
+        ${s.google_note ? `<div class="warn-box small">جوجل: ${esc(s.google_note)}</div>` : ''}
+        ${c ? `<div class="card"><div class="muted small">${esc(c.name || '')} ${c.name ? '· ' : ''}${esc(c.role)}</div><div class="phone-big">${phoneHtml(c.phone_normalized)}</div></div>` : '<div class="warn-box">مفيش رقم للمحل ده</div>'}
+        <div class="q-actions">
+          ${c ? `<a class="btn primary" href="tel:${esc(c.phone_normalized)}" data-call="${esc(s.id)}">${ICON.phone} اتصل</a><button class="btn wa" data-wa="${esc(s.id)}">واتساب</button>` : `<button class="btn primary" data-addcontact="${esc(s.id)}">ضيف رقم</button><span></span>`}
+        </div>
+        ${lastNote ? `<div class="card"><div class="muted small">آخر كومنت · ${esc(fmtFull(lastNote.happened_at))}</div><div class="clamp" style="white-space:pre-wrap">${esc(lastNote.note_text)}</div></div>` : (s.legacy_notes ? `<div class="card"><div class="muted small">من نوشن</div><div class="small clamp" style="white-space:pre-wrap">${esc(s.legacy_notes.slice(0, 220))}${s.legacy_notes.length > 220 ? '…' : ''}</div></div>` : '')}
+        ${(S.acts[s.id] || []).length > 1 || s.legacy_notes ? `<button class="btn ghost" data-shop="${esc(s.id)}">كل الكومنتات والتفاصيل</button>` : ''}
       </div>
-      <button class="btn block" data-comment="${esc(s.id)}">اكتب كومنت</button>
-      <div class="row between"><button class="btn ghost" data-act="q-skip">تخطي</button><button class="btn ghost" data-shop="${esc(s.id)}">التفاصيل</button><button class="btn ghost" data-result="${esc(s.id)}">سجّل نتيجة</button></div>`;
-    if (!S.acts[s.id] && navigator.onLine) loadActs(s.id).then(() => { if (Q && Q.ids[Q.idx] === s.id && $('.screen')) renderQueue(); });
+      <div class="qcol">
+        <textarea class="in note-in qr-note" id="qr-note" rows="5" placeholder="اكتب اللي بيحصل وانت بتكلمه…">${esc(R.note)}</textarea>
+        <div class="muted small">حصل إيه (لو عايز، مش لازم)</div>
+        <div class="chips">${OUTCOMES.map((o) => `<button class="chip ${R.outcome === o ? 'on' : ''}" data-qo="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+        <div class="muted small">فولو أب (إنت اللي بتحدده)</div>
+        <div class="chips">${cbMode ? [5, 10, 20].map((m) => `<button class="chip" data-qm="${m}">بعد ${m} دقيقة</button>`).join('') : ''}${FOLLOWS().map(([l, dt]) => `<button class="chip ${R.when && Math.abs(new Date(R.when) - dt) < 60e3 ? 'on' : ''}" data-qw="${dt.toISOString()}">${l}</button>`).join('')}<button class="chip ${R.pick ? 'on' : ''}" data-qw="pick">اختار يوم وساعة</button></div>
+        ${R.pick ? `<input class="in num" type="datetime-local" id="qr-when" value="${R.when ? toLocalInput(R.when) : ''}">` : ''}
+        <div class="small ${R.when ? '' : 'muted'}">${R.when ? 'الفولو أب: <b>' + esc(fmtWhen(R.when)) + '</b>' : fw ? 'من غير ميعاد: بيرجع ' + esc(fmtWhen(fw)) : 'ميعاده زي ما هو: ' + esc(fmtWhen(s.next_step_at))}</div>
+        <div class="qbar"><button class="btn primary" data-act="qr-save" ${canSave ? '' : 'disabled'}>سجّل والتالي</button><button class="btn" data-act="q-skip">بعدين</button></div>
+        <button class="btn ghost" data-act="qr-more">تغيير المرحلة / رفض / مؤجل…</button>
+      </div></div>`;
+    if (!S.acts[s.id] && navigator.onLine) loadActs(s.id).then(() => { if (Q && Q.ids[Q.idx] === s.id && $('.screen') && !$('#qr-note')?.value) renderQueue(); });
   }
   const scr = $('.screen');
   if (scr && !open) scr.querySelector('.inner').innerHTML = html; else openLayer(html, 'screen');
 }
-function nextInQueue() { if (!Q) return; Q.idx++; ls.set('eka_queue', Q); renderQueue(); }
+function saveInline() {
+  if (!Q) return; const s = S.shops.find((x) => x.id === Q.ids[Q.idx]); const R = s && QR && QR.shopId === s.id ? QR : null; if (!R) return;
+  if (!(R.note.trim() || R.outcome || R.when)) return;
+  const sg = R.outcome ? suggestion(s, R.outcome) : null;
+  const isCall = !!(R.outcome || R.called);
+  const p = { client_uuid: uuid(), shop_id: s.id, channel: isCall ? 'call' : 'note', outcome: R.outcome || null, stage_after: sg ? sg.stage : undefined,
+    next_step: sg ? sg.step : undefined, next_step_at: isCall ? finalWhen(s, R.when, R.outcome) : (R.when || undefined),
+    note: R.note.trim() || null, offline: !navigator.onLine, happened_at: new Date().toISOString() };
+  applyLog(p); queueOp({ kind: 'log', p });
+  toast('اتسجل ✓', null);
+  nextInQueue();
+}
 
 /* ---------- result sheet ---------- */
 function suggestion(s, outcome) {
+  const r = suggestion0(s, outcome);
+  return { ...r, when: outcome === 'كلمني بعد شوية' ? r.when : null };
+}
+function suggestion0(s, outcome) {
   const cur = s.stage; const ci = stageIdx(cur);
   const up = (st) => (cur === 'مؤجل' || STAGES.indexOf(st) > ci ? st : cur);
   const tmr = at(1, 20, 30); const visit = at(1, 13, 0);
   switch (outcome) {
     case 'ما ردش': return (s.no_answer_streak || 0) >= 2 ? { stage: cur, step: 'ابعت واتساب أو زيارة', when: at(1, 13, 0), hint: 'ما ردش 3 مرات — غيّر الطريقة أو أجّله' } : { stage: cur, step: 'رن تاني', when: tmr };
     case 'مشغول': return { stage: cur, step: 'رن تاني', when: tonight() };
-    case 'رقم غلط': return { stage: cur, step: 'هات رقم صح من المحل', when: visit };
+    case 'رقم غلط': return { stage: cur, step: NEEDNUM, when: null };
+    case 'رقم مقفول': return { stage: cur, step: NEEDNUM, when: null };
+    case 'كلمني بعد شوية': return { stage: cur, step: CALLBACK, when: new Date(Date.now() + 5 * 60e3) };
     case 'كلمت الموظف': return { stage: up('ما وصلناش لصاحب القرار'), step: 'كلم صاحب القرار', when: tmr };
     case 'كلمت صاحب القرار': return { stage: up('اتكلمنا'), step: 'رن تاني', when: at(2, 20, 30), qual: true };
     case 'اتكلمنا': return { stage: cur, step: s.next_step || 'رن تاني', when: s.next_step_at ? new Date(s.next_step_at) : tmr };
@@ -460,16 +537,17 @@ function suggestion(s, outcome) {
     default: return { stage: cur, step: s.next_step || 'رن تاني', when: tmr };
   }
 }
-function openResult(shopId, channel = 'call', presetOutcome) {
+function openResult(shopId, channel = 'call', presetOutcome, presetNote) {
   const s = S.shops.find((x) => x.id === shopId); if (!s) return;
-  const R = { shopId, channel, outcome: presetOutcome || '', stage: s.stage, step: s.next_step || '', when: s.next_step_at || null, reason: '', launch: '', qual: {}, note: '' };
+  const R = { shopId, channel, outcome: presetOutcome || '', stage: s.stage, step: s.next_step || '', when: null, reason: '', launch: '', qual: {}, note: presetNote || '' };
+  if (presetOutcome) { const sg0 = suggestion(s, presetOutcome); R.stage = sg0.stage; R.step = sg0.step || R.step; if (sg0.when) R.when = sg0.when.toISOString(); }
   const el = openLayer('<div id="rs"></div>');
   const calcOk = () => {
     const hasNote = (R.note || '').trim().length > 0;
     const needLaunch = R.stage === 'مضى';
     if (!R.outcome && !hasNote) return false;
     if (TERMINAL.includes(R.stage)) return R.stage !== 'رفض' || !!R.reason;
-    return !!(R.step && R.when && (!needLaunch || R.launch));
+    return !!(R.step && (!needLaunch || R.launch));
   };
   const draw = () => {
     const sg = R.outcome ? suggestion(s, R.outcome) : null;
@@ -487,9 +565,9 @@ function openResult(shopId, channel = 'call', presetOutcome) {
       ${R.stage === 'رفض' || (sg && sg.reason) ? `<div class="f"><span class="muted small">السبب</span><div class="chips">${REASONS.map((r) => `<button class="chip ${R.reason === r ? 'on' : ''}" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>` : ''}
       ${TERMINAL.includes(R.stage) ? '' : `
       <div class="card"><div class="muted small">الخطوة الجاية والميعاد (سيبها زي ما هي لو مفيش تغيير)</div><input class="in" id="rs-step" value="${esc(R.step)}" style="margin:6px 0">
-        <div class="chips">${[['الليلة', tonight()], ['بكرة', at(1, 20, 30)], ['بعد 3 أيام', at(3, 20, 30)], ['الأسبوع الجاي', at(7, 20, 30)]].map(([l, d]) => `<button class="chip ${R.when && Math.abs(new Date(R.when) - d) < 60e3 ? 'on' : ''}" data-when="${d.toISOString()}">${l}</button>`).join('')}</div>
+        <div class="chips">${[['بعد 5 دقايق', new Date(Date.now() + 5 * 60e3)], ['الليلة', tonight()], ['بكرة', at(1, 20, 30)], ['بعد 3 أيام', at(3, 20, 30)], ['الأسبوع الجاي', at(7, 20, 30)]].map(([l, d]) => `<button class="chip ${R.when && Math.abs(new Date(R.when) - d) < 60e3 ? 'on' : ''}" data-when="${d.toISOString()}">${l}</button>`).join('')}</div>
         <input class="in num" type="datetime-local" id="rs-when" value="${R.when ? toLocalInput(R.when) : ''}" style="margin-top:8px">
-        <div class="small" style="margin-top:4px">${R.when ? '<b>' + esc(fmtWhen(R.when)) + '</b>' : '<span class="err">اختار ميعاد</span>'}</div></div>`}
+        <div class="small" style="margin-top:4px">${R.when ? '<b>' + esc(fmtWhen(R.when)) + '</b>' : '<span class="muted">' + (finalWhen(s, null, R.outcome) ? 'من غير ميعاد: بيرجع ' + esc(fmtWhen(finalWhen(s, null, R.outcome))) : 'ميعاده زي ما هو: ' + esc(fmtWhen(s.next_step_at))) + '</span>'}</div></div>`}
       ${missing.length ? `<details ${sg && sg.qual ? 'open' : ''}><summary>تفاصيل ناقصة (<span class="num">${missing.length}</span>)</summary>
         ${missing.slice(0, sg && sg.qual ? 2 : 6).map(([k, l, opts]) => `<div class="f" style="margin-bottom:10px"><span class="muted small">${esc(l)}</span><div class="chips">${opts.map((o) => `<button class="chip ${R.qual[k] === o ? 'on' : ''}" data-q="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`).join('')}
       </details>` : ''}
@@ -497,12 +575,12 @@ function openResult(shopId, channel = 'call', presetOutcome) {
   };
   el.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
-    if (t.dataset.o && R.outcome === t.dataset.o) { R.outcome = ''; R.stage = s.stage; R.step = s.next_step || ''; R.when = s.next_step_at || null; R.reason = ''; draw(); }
+    if (t.dataset.o && R.outcome === t.dataset.o) { R.outcome = ''; R.stage = s.stage; R.step = s.next_step || ''; R.when = null; R.reason = ''; draw(); }
     else if (t.dataset.o) { R.outcome = t.dataset.o; const sg = suggestion(s, R.outcome); R.stage = sg.stage; R.step = sg.step; R.when = sg.when ? sg.when.toISOString() : null; if (!sg.reason) R.reason = ''; draw(); }
     else if (t.dataset.when) { R.when = t.dataset.when; draw(); }
     else if (t.dataset.r) { R.reason = t.dataset.r; draw(); }
     else if (t.dataset.q) { R.qual[t.dataset.q] = R.qual[t.dataset.q] === t.dataset.v ? '' : t.dataset.v; draw(); }
-    else if (t.dataset.act === 'rs-stage') { pickStage(s, R.stage, (st) => { R.stage = st; if (st === 'رفض') { R.step = ''; R.when = null; } else if (!R.when) { R.when = at(1, 20, 30).toISOString(); R.step ||= 'رن تاني'; } draw(); }); }
+    else if (t.dataset.act === 'rs-stage') { pickStage(s, R.stage, (st) => { R.stage = st; if (st === 'رفض') { R.step = ''; R.when = null; } else { R.step ||= 'رن تاني'; } draw(); }); }
     else if (t.dataset.act === 'rs-save') { saveResult(s, R); }
   });
   el.addEventListener('input', (e) => {
@@ -519,8 +597,9 @@ function pickStage(s, current, cb) {
   el.addEventListener('click', (e) => { const t = e.target.closest('button'); if (!t) return; if (t.dataset.st) { closeLayer(); cb(t.dataset.st); } else if (t.dataset.act === 'x') closeLayer(); });
 }
 function saveResult(s, R) {
+  const noteOnly = R.channel === 'note' && !R.outcome; const term = TERMINAL.includes(R.stage);
   const p = { client_uuid: uuid(), shop_id: s.id, channel: R.channel, outcome: R.outcome || null, stage_after: R.stage,
-    next_step: TERMINAL.includes(R.stage) ? null : R.step, next_step_at: TERMINAL.includes(R.stage) ? null : R.when,
+    next_step: term ? null : (noteOnly ? undefined : R.step), next_step_at: term ? null : (noteOnly ? (R.when || undefined) : finalWhen(s, R.when, R.outcome)),
     reason: R.reason || null, launch_date: R.launch || null, note: R.note || null, offline: !navigator.onLine, happened_at: new Date().toISOString() };
   Object.entries(R.qual).forEach(([k, v]) => { if (v) p[k] = v; });
   applyLog(p); queueOp({ kind: 'log', p });
@@ -583,7 +662,8 @@ function openAddContact(shopId) {
     if (t.dataset.act === 'cn-save') { const raw = $('#cn-p', el).value.trim(); const n = normPhone(raw); if (n.length < 8) { $('#cn-e', el).textContent = 'اكتب رقم صحيح'; return; }
       const dup = S.contacts.find((c) => c.phone_normalized === n);
       const contact = { id: uuid(), shop_id: shopId, name: $('#cn-n', el).value.trim() || null, role: $('#cn-r .chip.on', el)?.dataset.v || 'مسؤول الأوردرات', phone_raw: raw, phone_normalized: n, is_primary: !primaryContact(shopId) };
-      S.contacts.push(contact); queueOp({ kind: 'contact', contact }); closeLayer(); toast(dup ? 'اتحفظ — الرقم ده موجود على محل تاني كمان' : 'اتحفظ ✓'); if ($('.screen')) renderQueue(); else render(); } });
+      S.contacts.push(contact); queueOp({ kind: 'contact', contact });
+      { const sh = S.shops.find((x) => x.id === shopId); if (sh && sh.next_step === NEEDNUM) { const patch = { next_step: 'رن تاني', next_step_at: new Date().toISOString() }; Object.assign(sh, patch); queueOp({ kind: 'update', id: sh.id, patch }); } } closeLayer(); toast(dup ? 'اتحفظ — الرقم ده موجود على محل تاني كمان' : 'اتحفظ ✓'); if ($('.screen')) renderQueue(); else render(); } });
 }
 function openNewRound() {
   const el = openLayer(`<h3>جولة جديدة</h3><label class="f">الاسم<input class="in" id="nr-n" placeholder="جولة ٤ — صن مول ٢"></label><div class="grid2"><label class="f">من<input class="in num" type="date" id="nr-s" value="${new Date().toISOString().slice(0, 10)}"></label><label class="f">لحد<input class="in num" type="date" id="nr-e"></label></div><div class="grid2"><label class="f">الحد الأدنى<input class="in num" type="number" id="nr-min" value="10"></label><label class="f">الهدف<input class="in num" type="number" id="nr-max" value="20"></label></div><div class="f"><span class="muted small">المولات</span><div class="chips" id="nr-m">${S.malls.filter((m) => m.name !== 'مش مؤكد').map((m) => `<button class="chip" data-m="${esc(m.name)}">${esc(m.name)}</button>`).join('')}</div></div><div class="muted small">الجولة الشغالة دلوقتي هتتقفل، ومحلاتها المفتوحة تنتقل للجديدة.</div><div class="err" id="nr-err"></div><div class="pinned"><button class="btn primary block" data-act="nr-save">ابدأ الجولة</button></div>`);
@@ -605,7 +685,7 @@ function openNewRound() {
 function render() {
   const app = $('#app');
   if (!S.session) { $('#nav').classList.add('hidden'); app.innerHTML = viewLogin(); return; }
-  if (S.profile && !S.profile.approved) { $('#nav').classList.add('hidden'); app.innerHTML = `${topBar('إيكا')}<main class="page"><div class="empty"><h2>حسابك مستني التفعيل</h2><div>صاحب الشغل لازم يفعّلك الأول. أول ما يفعّلك افتح تاني.</div><button class="btn" data-act="refresh">جرّب تاني</button><button class="btn ghost" data-act="logout">خروج</button></div></main>`; renderSync(); return; }
+  if (S.profile && !S.profile.approved) { $('#nav').classList.add('hidden'); app.innerHTML = `${topBar('E-KaCrm')}<main class="page"><div class="empty"><h2>حسابك مستني التفعيل</h2><div>صاحب الشغل لازم يفعّلك الأول. أول ما يفعّلك افتح تاني.</div><button class="btn" data-act="refresh">جرّب تاني</button><button class="btn ghost" data-act="logout">خروج</button></div></main>`; renderSync(); return; }
   renderNav();
   if (S.view?.startsWith('shop:')) { const id = S.view.slice(5); app.innerHTML = viewShop(id); if (!S.acts[id] && navigator.onLine) loadActs(id).then(() => { if (S.view === 'shop:' + id) { app.innerHTML = viewShop(id); renderSync(); } }); }
   else if (S.view?.startsWith('add')) { app.innerHTML = viewAdd(S.view.split(':')[1]); }
@@ -613,7 +693,7 @@ function render() {
   renderSync();
 }
 function viewLogin(mode = 'in', msg = '') {
-  return `<main class="page" style="padding-top:12vh"><div class="row between"><h1 style="margin:0">إيكا — مبيعات أوام</h1>${themeBtn()}</div>
+  return `<main class="page" style="padding-top:12vh"><div class="row between"><h1 style="margin:0">E-KaCrm</h1>${themeBtn()}</div>
     <div class="card page" style="padding:16px" id="login" data-mode="${mode}">
       ${mode === 'up' ? '<label class="f">اسمك<input class="in" id="l-name" autocomplete="name"></label>' : ''}
       <label class="f">الإيميل<input class="in" id="l-email" type="email" dir="ltr" autocomplete="email"></label>
@@ -626,11 +706,17 @@ function viewLogin(mode = 'in', msg = '') {
 
 /* ---------- events ---------- */
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-act],[data-tab],[data-shop],[data-call],[data-wa],[data-result],[data-comment],[data-stage],[data-qual],[data-gnote],[data-addcontact],[data-visit],[data-addmall],[data-filter],[data-approve],[data-theme-set],#a-mall .chip,#a-type .chip,#a-role .chip');
+  const t = e.target.closest('[data-act],[data-tab],[data-shop],[data-call],[data-wa],[data-result],[data-comment],[data-open],[data-sub],[data-qo],[data-qw],[data-qm],[data-stage],[data-qual],[data-gnote],[data-addcontact],[data-visit],[data-addmall],[data-filter],[data-approve],[data-theme-set],#a-mall .chip,#a-type .chip,#a-role .chip');
   if (!t) return;
   const d = t.dataset;
   if (t.closest('#a-mall,#a-type,#a-role') && t.classList.contains('chip')) { pickChip(t.parentElement, t); dupCheck(); return; }
-  if (d.call) { markCall(d.call, 'call'); return; }
+  const cur = () => (Q ? S.shops.find((x) => x.id === Q.ids[Q.idx]) : null);
+  if (d.call) { markCall(d.call, 'call'); if (QR && QR.shopId === d.call) QR.called = true; return; }
+  if (d.open) { const L = tabLists(); const sub = SUBS.some(([k]) => k === S.sub) ? S.sub : 'next'; openCall(L[sub].map((x) => x.id), d.open); return; }
+  if (d.sub) { S.sub = d.sub; ls.set('eka_sub', d.sub); render(); return; }
+  if (d.qo) { const s = cur(); if (!s) return; const R = qrFor(s); if (['رفض', 'مؤجل'].includes(d.qo)) { R.outcome = d.qo; return openResult(s.id, 'call', d.qo, R.note); } R.outcome = R.outcome === d.qo ? '' : d.qo; if (R.outcome !== 'كلمني بعد شوية' && R.when && Math.abs(new Date(R.when) - Date.now()) < 3600e3) R.when = null; renderQueue(); return; }
+  if (d.qw) { const s = cur(); if (!s) return; const R = qrFor(s); if (d.qw === 'pick') { R.pick = !R.pick; if (!R.pick) R.when = null; } else { R.when = R.when && Math.abs(new Date(R.when) - new Date(d.qw)) < 60e3 ? null : d.qw; R.pick = false; } renderQueue(); return; }
+  if (d.qm) { const s = cur(); if (!s) return; const R = qrFor(s); R.when = new Date(Date.now() + (+d.qm) * 60e3).toISOString(); R.pick = false; renderQueue(); return; }
   if (d.tab) { S.tab = d.tab; S.view = null; while (layers.length) closeLayer(); render(); window.scrollTo(0, 0); return; }
   if (d.shop) { if (layers.length && t.closest('.screen')) { closeLayer(); Q = null; } S.view = 'shop:' + d.shop; history.pushState({ v: 1 }, ''); render(); window.scrollTo(0, 0); return; }
   if (d.wa) return openWa(d.wa);
@@ -649,8 +735,10 @@ document.addEventListener('click', async (e) => {
     case 'theme': return setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
     case 'back': history.back(); return;
     case 'queue': return startQueue();
-    case 'close-queue': Q = null; closeLayer(); render(); return;
-    case 'q-skip': return nextInQueue();
+    case 'close-queue': Q = null; QR = null; closeLayer(); render(); return;
+    case 'q-skip': return skipCurrent();
+    case 'qr-save': return saveInline();
+    case 'qr-more': { const s = cur(); if (!s) return; const R = qrFor(s); return openResult(s.id, 'call', R.outcome, R.note); }
     case 'add': S.view = 'add'; history.pushState({ v: 1 }, ''); render(); return;
     case 'save-add': return saveAdd(false);
     case 'save-add-call': return saveAdd(true);
@@ -666,8 +754,11 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('input', (e) => {
   if (e.target.id === 'q') { S.filters.q = e.target.value; const pos = e.target.selectionStart; render(); const q = $('#q'); q.focus(); try { q.setSelectionRange(pos, pos); } catch (er) {} }
   if (e.target.id === 'a-phone' || e.target.id === 'a-name') dupCheck();
+  if (e.target.id === 'qr-note' && QR) { QR.note = e.target.value; const b = $('[data-act="qr-save"]'); if (b) b.disabled = !(QR.note.trim() || QR.outcome || QR.when) || ['رفض', 'مؤجل'].includes(QR.outcome); }
+  if (e.target.id === 'qr-when' && e.target.value && QR) { QR.when = new Date(e.target.value).toISOString(); }
 });
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'qr-when' && Q) { renderQueue(); return; }
   if (e.target.id === 'fstage') { S.filters.stage = e.target.value; render(); }
   if (e.target.id === 'fmall') { S.filters.mall = e.target.value; render(); }
   if (e.target.dataset.assign) { const s = S.shops.find((x) => x.id === e.target.dataset.assign); const v = e.target.value || null; s.assigned_to = v; queueOp({ kind: 'update', id: s.id, patch: { assigned_to: v } }); toast('اتحوّل ✓'); }
@@ -691,6 +782,7 @@ async function doAuth(kind) {
 
 /* ---------- boot ---------- */
 async function boot() {
+  S.sub = ls.get('eka_sub', 'next');
   loadCache();
   const { data } = await sb.auth.getSession(); S.session = data.session;
   if (!S.session) { render(); return; }

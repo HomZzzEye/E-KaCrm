@@ -1,0 +1,2 @@
+-- Applied via Supabase (006/007): outcomes 'رقم مقفول' and 'كلمني بعد شوية' added to activities_outcome_check;
+-- log_result keeps no_answer_streak for them; notes no longer bump shops.last_activity_at (activity_bumps_shop only for call/whatsapp/visit/stage_change).
