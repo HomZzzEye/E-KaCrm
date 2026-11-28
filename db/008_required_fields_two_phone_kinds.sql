@@ -1,0 +1,3 @@
+-- Applied via Supabase: contacts.kind ('shop' | 'manager'), 'موظف' added to contacts_role_check,
+-- shops.info_missing / unknown_count / mgr_phone_status, activities.contact_name / contact_role,
+-- log_result accepts contact_name, contact_role, contact_id, name_unknown, mgr_status.

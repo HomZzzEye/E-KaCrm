@@ -11,7 +11,13 @@ const TERMINAL = ['اتسجل في البوت', 'رفض'];
 const HOT = ['مهتم', 'وافق على التجربة'];
 const OUTCOMES = ['ما ردش', 'مشغول', 'رقم مقفول', 'رقم غلط', 'كلمني بعد شوية', 'كلمت الموظف', 'كلمت صاحب القرار', 'اتكلمنا', 'اتأجل الميعاد', 'مهتم', 'وافق على التجربة', 'مؤجل', 'رفض'];
 const TYPES = ['مطعم', 'صيدلية', 'سوبرماركت', 'فاكهة', 'جزارة', 'حلويات', 'كافيه', 'تاني'];
-const REASONS = ['عندنا طيارين', 'التوصيل غالي', 'طلباتنا قليلة', 'مش فاضي دلوقتي', 'جرب حد قبل كده', 'صاحب القرار مش موافق', 'تاني'];
+const REASONS = ['عندنا طيارين', 'التوصيل غالي', 'طلباتنا قليلة', 'مش فاضي دلوقتي', 'جرب حد قبل كده', 'صاحب القرار مش موافق', 'ما قالش السبب', 'تاني'];
+const ROLES = ['صاحب القرار', 'مسؤول الأوردرات', 'موظف'];
+const MGRS = ['خدته', 'وعد يبعته', 'رفض'];
+const UNK = 'لسه معرفتش';
+const REACHED = ['كلمت الموظف', 'كلمت صاحب القرار', 'اتكلمنا', 'مهتم', 'وافق على التجربة', 'مؤجل', 'رفض'];
+const WAITNUM = 'مستني رقم المسؤول';
+const MGRNEED = 'دوّر على رقم المسؤول';
 const QUAL = [
   ['current_delivery', 'بيوصل إزاي دلوقتي', ['يومية', 'طيارين بتوعهم', 'تطبيقات بس', 'مفيش توصيل', 'تاني']],
   ['orders_per_day', 'طلبات في اليوم', ['أقل من 10', '10–30', '30–60', 'أكتر من 60', 'مش عارف']],
@@ -93,7 +99,51 @@ function dueInfo(s) {
 const NEEDNUM = 'دوّر على رقم تاني';
 const CALLBACK = 'كلمه كمان شوية';
 const hasPhone = (s) => contactsOf(s.id).some((c) => c.phone_normalized);
-const needNum = (s) => !['مضى', 'اتسجل في البوت', 'رفض'].includes(s.stage) && (!hasPhone(s) || s.next_step === NEEDNUM);
+const needNum = (s) => !['مضى', 'اتسجل في البوت', 'رفض'].includes(s.stage) && (!hasPhone(s) || s.next_step === NEEDNUM || s.next_step === MGRNEED);
+const hasMgr = (s) => contactsOf(s.id).some((c) => c.kind === 'manager' && c.phone_normalized);
+function gateInit(s) { const c = primaryContact(s.id); return { cname: (c && c.name) || '', crole: c && c.name && ROLES.includes(c.role) ? c.role : '', mgr: '', mphone: '' }; }
+const gateSnap = (R) => ({ cname: R.cname, crole: R.crole, mgr: R.mgr, mphone: R.mphone });
+function mgrNeeded(s, R) { return REACHED.includes(R.outcome) && (R.outcome === 'كلمت الموظف' || R.crole === 'موظف') && !hasMgr(s); }
+function gaps(s, R) {
+  try {
+    const g = [];
+    if (!REACHED.includes(R.outcome)) return g;
+    if (R.crole !== UNK) { if (!(R.cname || '').trim()) g.push('اسم اللي كلمته'); if (!R.crole) g.push('دوره'); }
+    if (mgrNeeded(s, R)) { if (!R.mgr) g.push('رقم المسؤول'); else if (R.mgr === 'خدته' && normPhone(R.mphone).length < 8) g.push('كتابة رقم المسؤول'); }
+    if ('reason' in R && ['مؤجل', 'رفض'].includes(R.outcome) && !R.reason) g.push('السبب');
+    return g;
+  } catch (e) { return []; }
+}
+function applyGate(p, s, R) {
+  if (!REACHED.includes(R.outcome)) return;
+  const c = primaryContact(s.id); const name = (R.cname || '').trim(); const real = R.crole && R.crole !== UNK;
+  if (name) { p.contact_name = name; if (real) p.contact_role = R.crole; if (c) p.contact_id = c.id; }
+  if (!name || !real) p.name_unknown = true;
+  if (mgrNeeded(s, R)) {
+    let m = R.mgr || UNK; const mp = normPhone(R.mphone); if (m === 'خدته' && mp.length < 8) m = UNK;
+    p.mgr_status = m;
+    if (!['مؤجل', 'رفض'].includes(R.outcome)) { p.next_step = m === 'وعد يبعته' ? WAITNUM : m === 'خدته' ? 'كلم المسؤول' : MGRNEED; p.next_step_at = R.when || at(1, 20, 30).toISOString(); }
+    if (m === 'خدته') { const mc = { id: uuid(), shop_id: s.id, name: null, role: 'مسؤول الأوردرات', kind: 'manager', phone_raw: (R.mphone || '').trim(), phone_normalized: mp, is_primary: false }; S.contacts.push(mc); queueOp({ kind: 'contact', contact: mc }); }
+  }
+}
+function whoHtml(s, R, pfx) {
+  return `<div class="card who"><div class="muted small">كلمت مين؟ <span class="req">إجباري لما حد يرد</span></div><input class="in" id="${pfx}-cname" value="${esc(R.cname)}" placeholder="الاسم" autocomplete="off"><div class="chips">${[...ROLES, UNK].map((r) => `<button class="chip ${R.crole === r ? 'on' : ''}" data-g="${pfx}:r:${esc(r)}">${esc(r)}</button>`).join('')}</div></div>`;
+}
+function mgrHtml(s, R, pfx) {
+  if (!mgrNeeded(s, R)) return '';
+  return `<div class="card who"><div class="muted small">رقم المسؤول؟ <span class="req">إجباري</span></div><div class="chips">${[...MGRS, UNK].map((m) => `<button class="chip ${R.mgr === m ? 'on' : ''}" data-g="${pfx}:m:${esc(m)}">${esc(m)}</button>`).join('')}</div>${R.mgr === 'خدته' ? `<input class="in num" id="${pfx}-mphone" dir="ltr" inputmode="tel" value="${esc(R.mphone)}" placeholder="رقم المسؤول">` : ''}</div>`;
+}
+function contactsHtml(s) {
+  const cs = contactsOf(s.id); if (!cs.length) return '<div class="warn-box">مفيش رقم للمحل ده</div>';
+  return cs.map((c) => `<div class="card"><div class="muted small">${c.kind === 'manager' ? 'رقم المسؤول' : 'رقم المحل'}${c.name ? ' · ' + esc(c.name) : ''}${ROLES.includes(c.role) ? ' · ' + esc(c.role) : ''}</div><div class="phone-big">${phoneHtml(c.phone_normalized)}</div></div>`).join('');
+}
+function gapLine(s) {
+  const b = []; const c = primaryContact(s.id);
+  if (s.mgr_phone_status === 'رفض' || s.mgr_phone_status === UNK) b.push('رقم المسؤول ناقص');
+  if (!c || !c.name || !ROLES.includes(c.role)) b.push('الاسم والدور ناقصين');
+  if ((s.unknown_count || 0) >= 2) b.push('ناقص من مرتين');
+  return b.join(' · ') || 'ناقص بيانات';
+}
 const touchedToday = (s) => !!s.last_activity_at && new Date(s.last_activity_at) >= startOfDay();
 const pendingToday = (s) => !!s.next_step_at && !!s.last_activity_at && new Date(s.next_step_at) > new Date(s.last_activity_at) && new Date(s.next_step_at) <= endOfDay();
 const doneToday = (s) => touchedToday(s) && !pendingToday(s);
@@ -113,7 +163,8 @@ function tabLists() {
   const called = all.filter(touchedToday).length;
   const total = called + todo.filter((s) => !touchedToday(s)).length;
   const allSorted = [...mine].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  return { next, done, skipped, follow, need, all: allSorted, called, total };
+  const gapsL = mine.filter((s) => s.info_missing && !needNum(s)).sort((a, b) => (b.unknown_count || 0) - (a.unknown_count || 0) || a.name.localeCompare(b.name, 'ar'));
+  return { next, done, skipped, follow, need, gaps: gapsL, all: allSorted, called, total };
 }
 const queueShops = () => tabLists().next;
 function finalWhen(s, when, outcome) {
@@ -149,10 +200,11 @@ async function runOp(op) {
     if (op.kind === 'shop') {
       const r = await sb.from('shops').insert(op.shop);
       if (r.error && r.error.code !== '23505') return r;
-      if (op.contact) { const c = await sb.from('contacts').insert(op.contact); if (c.error && c.error.code !== '23505') return c; }
+      for (const ct of [op.contact, ...(op.contacts || [])].filter(Boolean)) { const c = await sb.from('contacts').insert(ct); if (c.error && c.error.code !== '23505') return c; }
       return { error: null };
     }
     if (op.kind === 'update') return await sb.from('shops').update(op.patch).eq('id', op.id);
+    if (op.kind === 'cupdate') return await sb.from('contacts').update(op.patch).eq('id', op.id);
     if (op.kind === 'contact') return await sb.from('contacts').insert(op.contact);
     return { error: null };
   } catch (e) { return { error: e }; }
@@ -171,7 +223,7 @@ function queueOp(op) { S.outbox.push(op); saveCache(); flush(); }
 function applyLog(p) {
   const s = S.shops.find((x) => x.id === p.shop_id); if (!s) return;
   const after = p.stage_after || s.stage;
-  (S.acts[s.id] ||= []).unshift({ id: p.client_uuid, channel: p.channel, outcome: p.outcome, stage_before: s.stage, stage_after: after, next_step_set: p.next_step, next_step_at_set: p.next_step_at, note_text: p.note, user_id: me(), happened_at: p.happened_at, pending: true });
+  (S.acts[s.id] ||= []).unshift({ id: p.client_uuid, channel: p.channel, outcome: p.outcome, stage_before: s.stage, stage_after: after, next_step_set: p.next_step, next_step_at_set: p.next_step_at, note_text: p.note, contact_name: p.contact_name, contact_role: p.contact_role, user_id: me(), happened_at: p.happened_at, pending: true });
   s.stage = after;
   if (TERMINAL.includes(after)) { s.next_step = null; s.next_step_at = null; } else { if (p.next_step) s.next_step = p.next_step; if (p.next_step_at) s.next_step_at = p.next_step_at; }
   if (p.reason) s.loss_or_defer_reason = p.reason;
@@ -180,6 +232,10 @@ function applyLog(p) {
   if (!s.assigned_to) s.assigned_to = me();
   QUAL.forEach(([k]) => { if (p[k]) s[k] = p[k]; });
   if (p.channel !== 'note') s.last_activity_at = p.happened_at;
+  if (p.mgr_status) s.mgr_phone_status = p.mgr_status;
+  s.unknown_count = p.name_unknown ? (s.unknown_count || 0) + 1 : p.contact_name ? 0 : (s.unknown_count || 0);
+  if (p.name_unknown || ['رفض', UNK].includes(p.mgr_status)) s.info_missing = true; else if (p.contact_name || ['خدته', 'وعد يبعته'].includes(p.mgr_status)) s.info_missing = false;
+  if (p.contact_id && p.contact_name) { const c = S.contacts.find((x) => x.id === p.contact_id); if (c && (!c.name || c.role === 'تاني')) { c.name = p.contact_name; if (p.contact_role) c.role = p.contact_role; } }
 }
 
 /* ---------- data load ---------- */
@@ -205,7 +261,7 @@ async function loadAll() {
     local.forEach((s, id) => { if (!S.shops.find((x) => x.id === id)) S.shops.push(s); });
   }
   if (!ct.error) {
-    const localC = S.contacts.filter((c) => S.outbox.some((o) => o.contact?.id === c.id));
+    const localC = S.contacts.filter((c) => S.outbox.some((o) => o.contact?.id === c.id || o.contacts?.some((x) => x.id === c.id)));
     S.contacts = ct.data.concat(localC.filter((c) => !ct.data.find((x) => x.id === c.id)));
   }
   saveCache();
@@ -278,12 +334,13 @@ function ring(done, target) {
   const p = Math.min(1, target ? done / target : 0); const r = 26; const c = 2 * Math.PI * r;
   return `<svg class="ring" viewBox="0 0 64 64" aria-label="مضى ${done} من ${target}"><circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--surface2)" stroke-width="7"/><circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--accent)" stroke-width="7" stroke-dasharray="${c * p} ${c}" transform="rotate(-90 32 32)" stroke-linecap="round"/><text x="32" y="37" text-anchor="middle" font-size="15" font-weight="700" fill="currentColor">${done}</text></svg>`;
 }
-const SUBS = [['next', 'هكلمهم'], ['done', 'كلمتهم'], ['skipped', 'اتخطّيت'], ['follow', 'فولو أب'], ['need', 'محتاج رقم'], ['all', 'الكل']];
+const SUBS = [['next', 'هكلمهم'], ['done', 'كلمتهم'], ['skipped', 'اتخطّيت'], ['follow', 'فولو أب'], ['need', 'محتاج رقم'], ['gaps', 'ناقص بيانات'], ['all', 'الكل']];
 function rowShop(s, sub) {
   const c = primaryContact(s.id); const d = dueInfo(s);
   let line;
   if (sub === 'done') line = `اتكلمنا ${hm(new Date(s.last_activity_at))} — ${s.next_step ? esc(s.next_step) + ' · ' + esc(fmtWhen(s.next_step_at)) : ''}`;
-  else if (sub === 'need') line = c ? 'محتاج رقم تاني' : 'مفيش رقم — شغل ميداني';
+  else if (sub === 'need') line = s.next_step === MGRNEED ? 'محتاج رقم المسؤول' : c ? 'محتاج رقم تاني' : 'مفيش رقم — شغل ميداني';
+  else if (sub === 'gaps') line = gapLine(s);
   else if (s.next_step === CALLBACK) line = `طلب تكلمه تاني — ${esc(fmtWhen(s.next_step_at))}`;
   else line = `${esc(s.next_step || 'مفيش خطوة جاية')} — ${esc(d.text)}`;
   return `<div class="card shop-card" data-open="${esc(s.id)}">
@@ -367,12 +424,13 @@ function viewShop(id) {
       ${c ? `<div class="muted small" style="margin-top:10px">${esc(c.name || 'الرقم')}${c.name ? ' · ' + esc(c.role) : ''}</div><div class="phone-big">${phoneHtml(c.phone_normalized)}</div>` : '<div class="warn-box" style="margin-top:10px">مفيش رقم لسه</div>'}
       <div class="grid2" style="margin-top:10px">${c ? `<a class="btn primary" href="tel:${esc(c.phone_normalized)}" data-call="${esc(id)}">${ICON.phone} اتصل</a><button class="btn wa" data-wa="${esc(id)}">واتساب</button>` : `<button class="btn primary" data-addcontact="${esc(id)}">ضيف رقم</button><span></span>`}</div>
     </div>
+    ${s.info_missing ? `<div class="warn-box small">ناقص بيانات: ${esc(gapLine(s))}</div>` : ''}
     ${TERMINAL.includes(s.stage) ? (s.stage === 'رفض' ? `<div class="card muted">السبب: ${esc(s.loss_or_defer_reason || '')}</div>` : '') : `<div class="card next-line ${d.cls === 'late' ? 'late' : ''}"><div class="muted small">الخطوة الجاية</div><b>${esc(s.next_step || '—')}</b> — ${esc(fmtWhen(s.next_step_at))}</div>`}
     ${s.agreed_launch_date ? `<div class="muted small">تاريخ التشغيل: <span class="num">${esc(s.agreed_launch_date)}</span></div>` : ''}
     ${canEdit ? `<button class="btn primary block" data-comment="${esc(id)}">اكتب كومنت</button><div class="grid2"><button class="btn" data-result="${esc(id)}">سجّل نتيجة</button><button class="btn" data-stage="${esc(id)}">غيّر المرحلة</button></div>` : ''}
     <div class="card"><h2>الكومنتات والسجل</h2>${acts.length || s.legacy_notes ? `${acts.map(entry).join('')}${s.legacy_notes ? `<div class="cm"><div class="cm-h"><b>من نوشن (قبل التطبيق)</b></div><div class="cm-t">${esc(s.legacy_notes)}</div></div>` : ''}` : '<div class="muted">لسه مفيش كومنتات.</div>'}</div>
     ${isOwner() ? `<label class="f">المندوب<select class="in" data-assign="${esc(id)}"><option value="">من غير مندوب</option>${S.profiles.filter((p) => p.approved).map((p) => `<option value="${esc(p.id)}" ${s.assigned_to === p.id ? 'selected' : ''}>${esc(p.full_name || p.email)}</option>`).join('')}</select></label>` : ''}
-    <div class="card"><h2>الأرقام</h2>${cs.map((x) => `<div class="row between" style="padding:4px 0"><span>${esc(x.name || 'بدون اسم')} <span class="muted small">(${esc(x.role)})</span></span><a href="tel:${esc(x.phone_normalized)}" data-call="${esc(id)}">${phoneHtml(x.phone_normalized)}</a></div>`).join('') || '<div class="muted">مفيش أرقام</div>'}${canEdit ? `<button class="btn" style="margin-top:8px" data-addcontact="${esc(id)}">+ رقم تاني</button>` : ''}</div>
+    <div class="card"><h2>الأرقام</h2>${cs.map((x) => `<div class="row between" style="padding:4px 0"><span>${esc(x.name || 'بدون اسم')} <span class="muted small">(${x.kind === 'manager' ? 'رقم المسؤول' : 'رقم المحل'}${ROLES.includes(x.role) ? ' · ' + esc(x.role) : ''})</span>${canEdit ? ` <button class="btn ghost small" data-editc="${esc(x.id)}">عدّل</button>` : ''}</span><a href="tel:${esc(x.phone_normalized)}" data-call="${esc(id)}">${phoneHtml(x.phone_normalized)}</a></div>`).join('') || '<div class="muted">مفيش أرقام</div>'}${canEdit ? `<button class="btn" style="margin-top:8px" data-addcontact="${esc(id)}">+ رقم تاني</button>` : ''}</div>
     <div class="card"><h2>البيانات</h2>${QUAL.map(([k, l]) => `<div class="row between" style="padding:4px 0"><span class="muted small">${esc(l)}</span><span>${esc(s[k] || 'لسه')}</span></div>`).join('')}${canEdit ? `<button class="btn" style="margin-top:8px" data-qual="${esc(id)}">عدّل البيانات</button>` : ''}</div>
     <div class="card"><h2>جوجل</h2><div>${esc(s.google_note || 'لسه محدش كتب ملاحظة')}</div>${s.google_checked_at ? `<div class="muted small">اتشاف يوم <span class="num">${esc(s.google_checked_at)}</span></div>` : ''}<div class="row" style="margin-top:8px"><a class="btn" href="${esc(gUrl)}" target="_blank" rel="noopener">افتح في جوجل</a>${canEdit ? `<button class="btn" data-gnote="${esc(id)}">اكتب ملاحظة</button>` : ''}</div></div>
   </main>`;
@@ -384,13 +442,14 @@ function viewAdd(prefMall) {
   const mall = prefMall || ls.get('eka_last_mall', '') || '';
   return `${topBar('ضيف محل', true)}<main class="page">
     <label class="f">اسم المحل<input class="in" id="a-name" autocomplete="off" required></label>
-    <label class="f">الرقم<input class="in num" id="a-phone" dir="ltr" inputmode="tel" autocomplete="off" placeholder="010 1234 5678"></label>
+    <label class="f">رقم المحل (العام)<input class="in num" id="a-phone" dir="ltr" inputmode="tel" autocomplete="off" placeholder="010 1234 5678"></label>
+    <label class="f">رقم المسؤول (لو عندك)<input class="in num" id="a-mphone" dir="ltr" inputmode="tel" autocomplete="off"></label>
     <div id="a-dup"></div>
     <div class="f"><span class="muted small">المول</span><div class="chips" id="a-mall">${S.malls.filter((m) => m.active).map((m) => `<button class="chip ${mall === m.name ? 'on' : ''}" data-v="${esc(m.name)}">${esc(m.name)}</button>`).join('')}</div></div>
     <details><summary>المزيد</summary><div class="page" style="padding:8px 0">
       <div class="f"><span class="muted small">النوع</span><div class="chips" id="a-type">${TYPES.map((t, i) => `<button class="chip ${i === 0 ? 'on' : ''}" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
       <label class="f">اسم صاحب الرقم<input class="in" id="a-cname" autocomplete="off"></label>
-      <div class="f"><span class="muted small">دوره</span><div class="chips" id="a-role"><button class="chip on" data-v="مسؤول الأوردرات">مسؤول الأوردرات</button><button class="chip" data-v="صاحب القرار">صاحب القرار</button><button class="chip" data-v="تاني">تاني</button></div></div>
+      <div class="f"><span class="muted small">دوره</span><div class="chips" id="a-role"><button class="chip on" data-v="مسؤول الأوردرات">مسؤول الأوردرات</button><button class="chip" data-v="صاحب القرار">صاحب القرار</button><button class="chip" data-v="موظف">موظف</button><button class="chip" data-v="تاني">تاني</button></div></div>
       <label class="f">رابط جوجل ماب<input class="in" id="a-gurl" dir="ltr" autocomplete="off"></label>
       <label class="f">ملاحظة جوجل بكلامك<input class="in" id="a-gnote" autocomplete="off" placeholder="مثال: تقييم كويس، فيه شكوى من تأخير التوصيل"></label>
     </div></details>
@@ -401,32 +460,38 @@ function viewAdd(prefMall) {
 function pickChip(container, el) { container.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === el)); }
 const chipVal = (sel) => $(`${sel} .chip.on`)?.dataset.v || '';
 function dupCheck() {
-  const n = normPhone($('#a-phone')?.value); const box = $('#a-dup'); if (!box) return;
-  const name = ($('#a-name')?.value || '').trim(); const mall = chipVal('#a-mall');
-  let hit = n.length >= 10 ? S.contacts.find((c) => c.phone_normalized === n) : null;
+  const box = $('#a-dup'); if (!box) return;
+  const ns = [normPhone($('#a-phone')?.value), normPhone($('#a-mphone')?.value)].filter((x) => x.length >= 10);
+  const name = ($('#a-name')?.value || '').trim();
+  let hit = ns.length ? S.contacts.find((c) => ns.includes(c.phone_normalized)) : null;
   let shop = hit ? S.shops.find((s) => s.id === hit.shop_id) : null;
-  if (!shop && name.length >= 3 && mall) shop = S.shops.find((s) => s.mall === mall && (s.name === name || s.name.includes(name) || name.includes(s.name)));
-  box.innerHTML = shop ? `<div class="warn-box row between"><span>${hit ? 'الرقم ده موجود' : 'فيه محل شبهه'}: <b>${esc(shop.name)}</b> — ${esc(shop.stage)}${hit ? '' : ` (${esc(shop.mall)})`}</span><button class="btn" data-shop="${esc(shop.id)}">افتحه</button></div>${hit ? '<div class="muted small">لو ده فرع تاني بنفس الرقم، كمّل عادي.</div>' : ''}` : '';
+  if (!shop && name.length >= 3) shop = S.shops.find((s) => s.name === name || s.name.includes(name) || name.includes(s.name));
+  box.innerHTML = shop ? `<div class="warn-box row between"><span>${hit ? 'الرقم ده موجود' : 'ممكن يكون هو ده؟ فيه محل شبهه'}: <b>${esc(shop.name)}</b> — ${esc(shop.stage)}${hit ? '' : ` (${esc(shop.mall)})`}</span><button class="btn" data-shop="${esc(shop.id)}">افتحه</button></div>${hit ? '<div class="muted small">لو ده فرع تاني بنفس الرقم، كمّل عادي.</div>' : ''}` : '';
 }
 function saveAdd(andCall) {
   const name = $('#a-name').value.trim(); const raw = $('#a-phone').value.trim(); const n = normPhone(raw); const mall = chipVal('#a-mall');
+  const mraw = ($('#a-mphone')?.value || '').trim(); const mn = normPhone(mraw);
   const err = $('#a-err');
   if (!name) return (err.textContent = 'اكتب اسم المحل');
-  if (!raw || n.length < 8) return (err.textContent = 'اكتب رقم صحيح');
+  if ((raw && n.length < 8) || (mraw && mn.length < 8)) return (err.textContent = 'راجع الرقم، شكله ناقص');
   if (!mall) return (err.textContent = 'اختار المول');
+  if (andCall && !n && !mn) return (err.textContent = 'مفيش رقم تتصل بيه');
   ls.set('eka_last_mall', mall);
   const r = activeRound(); const id = uuid(); const t = tonight();
   const gnote = $('#a-gnote')?.value.trim();
   const shop = { id, name, mall, shop_type: chipVal('#a-type') || 'مطعم', round_id: r?.id || null, assigned_to: isOwner() ? null : me(), stage: 'لسه ما اتكلمناش',
-    next_step: 'أول مكالمة', next_step_at: t.toISOString(), google_maps_url: $('#a-gurl')?.value.trim() || null, google_note: gnote || null,
+    next_step: (n || mn) ? 'أول مكالمة' : NEEDNUM, next_step_at: t.toISOString(), google_maps_url: $('#a-gurl')?.value.trim() || null, google_note: gnote || null,
     google_checked_at: gnote ? new Date().toISOString().slice(0, 10) : null, created_by: me() };
   if (isOwner()) shop.assigned_to = me();
-  const contact = { id: uuid(), shop_id: id, name: $('#a-cname')?.value.trim() || null, role: chipVal('#a-role') || 'مسؤول الأوردرات', phone_raw: raw, phone_normalized: n, is_primary: true };
-  S.shops.push({ ...shop, created_at: new Date().toISOString(), last_activity_at: null, no_answer_streak: 0 });
-  S.contacts.push(contact);
-  queueOp({ kind: 'shop', shop, contact });
-  toast(validMobile(n) ? 'اتحفظ ✓' : 'اتحفظ ✓ — راجع الرقم، شكله مش موبايل');
-  if (andCall) { location.href = `tel:${n}`; markCall(id, 'call'); }
+  const cname = $('#a-cname')?.value.trim() || null; const crole = chipVal('#a-role') || 'مسؤول الأوردرات';
+  const cts = [];
+  if (n) cts.push({ id: uuid(), shop_id: id, name: cname, role: crole, kind: 'shop', phone_raw: raw, phone_normalized: n, is_primary: true });
+  if (mn) cts.push({ id: uuid(), shop_id: id, name: n ? null : cname, role: 'مسؤول الأوردرات', kind: 'manager', phone_raw: mraw, phone_normalized: mn, is_primary: !n });
+  S.shops.push({ ...shop, created_at: new Date().toISOString(), last_activity_at: null, no_answer_streak: 0, info_missing: false, unknown_count: 0 });
+  cts.forEach((c) => S.contacts.push(c));
+  queueOp({ kind: 'shop', shop, contacts: cts });
+  toast(!cts.length ? 'اتحفظ من غير رقم — هيظهر في «محتاج رقم»' : validMobile(n || mn) ? 'اتحفظ ✓' : 'اتحفظ ✓ — راجع الرقم، شكله مش موبايل');
+  if (andCall) { location.href = `tel:${n || mn}`; markCall(id, 'call'); }
   S.view = 'shop:' + id; render();
 }
 
@@ -445,7 +510,7 @@ function checkPending() {
 
 let Q = null; // { ids, idx }
 let QR = null; // inline call state for the shop on screen
-function qrFor(s) { if (!QR || QR.shopId !== s.id) QR = { shopId: s.id, note: '', outcome: '', when: null, pick: false, called: false }; return QR; }
+function qrFor(s) { if (!QR || QR.shopId !== s.id) QR = { shopId: s.id, note: '', outcome: '', when: null, pick: false, called: false, ...gateInit(s) }; return QR; }
 function openCall(ids, id) { Q = { ids, idx: Math.max(0, ids.indexOf(id)), day: new Date().toDateString() }; QR = null; renderQueue(true); }
 function startQueue() { const L = tabLists(); const sub = S.sub === 'skipped' ? 'skipped' : 'next'; const ids = L[sub].map((s) => s.id); if (!ids.length) return toast('مفيش حد في القايمة دي'); openCall(ids, ids[0]); }
 function skipCurrent() { if (!Q) return; const id = Q.ids[Q.idx]; if (id) { const ids = skipIds(); if (!ids.includes(id)) ids.push(id); ls.set('eka_skip', { day: new Date().toDateString(), ids }); toast('اتنقل لـ «اتخطّيت»'); } nextInQueue(); }
@@ -464,7 +529,8 @@ function renderQueue(open) {
     const d = dueInfo(s); const c = primaryContact(s.id); const last = (S.acts[s.id] || [])[0]; const lastNote = (S.acts[s.id] || []).find((a) => a.note_text);
     const cbMode = R.outcome === 'كلمني بعد شوية';
     const fw = finalWhen(s, R.when, R.outcome);
-    const canSave = !!(R.note.trim() || R.outcome || R.when) && !['رفض', 'مؤجل'].includes(R.outcome);
+    const gp = gaps(s, R);
+    const canSave = !!(R.note.trim() || R.outcome || R.when) && !['رفض', 'مؤجل'].includes(R.outcome) && !gp.length;
     html = `<div class="row between"><span><bdi class="num">${Q.idx + 1}</bdi> من <bdi class="num">${total}</bdi> <span class="muted small">· كلمت <bdi class="num">${L.called}</bdi> النهارده</span></span><button class="icon-btn" data-act="close-queue" aria-label="قفل">✕</button></div>
       <div class="progress"><i style="width:${(Q.idx / Math.max(1, total)) * 100}%"></i></div>
       <div class="qgrid">
@@ -475,7 +541,7 @@ function renderQueue(open) {
         ${s.next_step ? `<div class="small">المطلوب: <b>${esc(s.next_step)}</b></div>` : ''}
         ${last ? `<div class="muted small">آخر مرة: ${esc(last.outcome || chanLabel(last.channel))} — ${esc(fmtWhen(last.happened_at))}</div>` : s.no_answer_streak ? `<div class="muted small">ما ردش <span class="num">${s.no_answer_streak}</span> مرات</div>` : ''}
         ${s.google_note ? `<div class="warn-box small">جوجل: ${esc(s.google_note)}</div>` : ''}
-        ${c ? `<div class="card"><div class="muted small">${esc(c.name || '')} ${c.name ? '· ' : ''}${esc(c.role)}</div><div class="phone-big">${phoneHtml(c.phone_normalized)}</div></div>` : '<div class="warn-box">مفيش رقم للمحل ده</div>'}
+        ${(s.unknown_count || 0) >= 2 ? '<div class="warn-box small">الليد ده ناقص من مرتين — حاول تعرف الاسم النهارده</div>' : ''}${whoHtml(s, R, 'qr')}${contactsHtml(s)}
         <div class="q-actions">
           ${c ? `<a class="btn primary" href="tel:${esc(c.phone_normalized)}" data-call="${esc(s.id)}">${ICON.phone} اتصل</a><button class="btn wa" data-wa="${esc(s.id)}">واتساب</button>` : `<button class="btn primary" data-addcontact="${esc(s.id)}">ضيف رقم</button><span></span>`}
         </div>
@@ -486,11 +552,14 @@ function renderQueue(open) {
         <textarea class="in note-in qr-note" id="qr-note" rows="5" placeholder="اكتب اللي بيحصل وانت بتكلمه…">${esc(R.note)}</textarea>
         <div class="muted small">حصل إيه (لو عايز، مش لازم)</div>
         <div class="chips">${OUTCOMES.map((o) => `<button class="chip ${R.outcome === o ? 'on' : ''}" data-qo="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+        ${mgrHtml(s, R, 'qr')}
         <div class="muted small">فولو أب (إنت اللي بتحدده)</div>
         <div class="chips">${cbMode ? [5, 10, 20].map((m) => `<button class="chip" data-qm="${m}">بعد ${m} دقيقة</button>`).join('') : ''}${FOLLOWS().map(([l, dt]) => `<button class="chip ${R.when && Math.abs(new Date(R.when) - dt) < 60e3 ? 'on' : ''}" data-qw="${dt.toISOString()}">${l}</button>`).join('')}<button class="chip ${R.pick ? 'on' : ''}" data-qw="pick">اختار يوم وساعة</button></div>
         ${R.pick ? `<input class="in num" type="datetime-local" id="qr-when" value="${R.when ? toLocalInput(R.when) : ''}">` : ''}
         <div class="small ${R.when ? '' : 'muted'}">${R.when ? 'الفولو أب: <b>' + esc(fmtWhen(R.when)) + '</b>' : fw ? 'من غير ميعاد: بيرجع ' + esc(fmtWhen(fw)) : 'ميعاده زي ما هو: ' + esc(fmtWhen(s.next_step_at))}</div>
+        <div class="err small" id="qr-gap">${gp.length ? 'ناقص: ' + esc(gp.join('، ')) : ''}</div>
         <div class="qbar"><button class="btn primary" data-act="qr-save" ${canSave ? '' : 'disabled'}>سجّل والتالي</button><button class="btn" data-act="q-skip">بعدين</button></div>
+        <button class="btn ghost" data-act="qr-force" ${gp.length ? '' : 'hidden'}>سجّل ناقص وكمّل</button>
         <button class="btn ghost" data-act="qr-more">تغيير المرحلة / رفض / مؤجل…</button>
       </div></div>`;
     if (!S.acts[s.id] && navigator.onLine) loadActs(s.id).then(() => { if (Q && Q.ids[Q.idx] === s.id && $('.screen') && !$('#qr-note')?.value) renderQueue(); });
@@ -498,17 +567,28 @@ function renderQueue(open) {
   const scr = $('.screen');
   if (scr && !open) scr.querySelector('.inner').innerHTML = html; else openLayer(html, 'screen');
 }
-function saveInline() {
+function refreshQr() {
+  if (!Q || !QR) return; const s = S.shops.find((x) => x.id === Q.ids[Q.idx]); if (!s) return;
+  const gp = gaps(s, QR);
+  const b = $('[data-act="qr-save"]'); if (b) b.disabled = !(QR.note.trim() || QR.outcome || QR.when) || ['رفض', 'مؤجل'].includes(QR.outcome) || gp.length > 0;
+  const h = $('#qr-gap'); if (h) h.textContent = gp.length ? 'ناقص: ' + gp.join('، ') : '';
+  const f = $('[data-act="qr-force"]'); if (f) f.hidden = !gp.length;
+}
+function saveInline(force, stay) {
   if (!Q) return; const s = S.shops.find((x) => x.id === Q.ids[Q.idx]); const R = s && QR && QR.shopId === s.id ? QR : null; if (!R) return;
+  if (force && ['رفض', 'مؤجل'].includes(R.outcome)) R.outcome = '';
   if (!(R.note.trim() || R.outcome || R.when)) return;
+  const gp = gaps(s, R);
+  if (gp.length && !force) { toast('كمّل: ' + gp.join('، ')); return; }
   const sg = R.outcome ? suggestion(s, R.outcome) : null;
   const isCall = !!(R.outcome || R.called);
   const p = { client_uuid: uuid(), shop_id: s.id, channel: isCall ? 'call' : 'note', outcome: R.outcome || null, stage_after: sg ? sg.stage : undefined,
     next_step: sg ? sg.step : undefined, next_step_at: isCall ? finalWhen(s, R.when, R.outcome) : (R.when || undefined),
     note: R.note.trim() || null, offline: !navigator.onLine, happened_at: new Date().toISOString() };
+  applyGate(p, s, R);
   applyLog(p); queueOp({ kind: 'log', p });
-  toast('اتسجل ✓', null);
-  nextInQueue();
+  toast(gp.length ? 'اتسجل ناقص — هيظهر في «ناقص بيانات»' : 'اتسجل ✓', null);
+  if (!stay) nextInQueue();
 }
 
 /* ---------- result sheet ---------- */
@@ -537,21 +617,23 @@ function suggestion0(s, outcome) {
     default: return { stage: cur, step: s.next_step || 'رن تاني', when: tmr };
   }
 }
-function openResult(shopId, channel = 'call', presetOutcome, presetNote) {
+function openResult(shopId, channel = 'call', presetOutcome, presetNote, presetGate) {
   const s = S.shops.find((x) => x.id === shopId); if (!s) return;
-  const R = { shopId, channel, outcome: presetOutcome || '', stage: s.stage, step: s.next_step || '', when: null, reason: '', launch: '', qual: {}, note: presetNote || '' };
+  const R = { shopId, channel, outcome: presetOutcome || '', stage: s.stage, step: s.next_step || '', when: null, reason: '', launch: '', qual: {}, note: presetNote || '', ...gateInit(s), ...(presetGate || {}) };
   if (presetOutcome) { const sg0 = suggestion(s, presetOutcome); R.stage = sg0.stage; R.step = sg0.step || R.step; if (sg0.when) R.when = sg0.when.toISOString(); }
   const el = openLayer('<div id="rs"></div>');
   const calcOk = () => {
     const hasNote = (R.note || '').trim().length > 0;
     const needLaunch = R.stage === 'مضى';
     if (!R.outcome && !hasNote) return false;
+    if (gaps(s, R).length) return false;
     if (TERMINAL.includes(R.stage)) return R.stage !== 'رفض' || !!R.reason;
     return !!(R.step && (!needLaunch || R.launch));
   };
   const draw = () => {
     const sg = R.outcome ? suggestion(s, R.outcome) : null;
     const missing = QUAL.filter(([k]) => !s[k]);
+    const gp = gaps(s, R);
     const needLaunch = R.stage === 'مضى';
     const title = channel === 'note' ? 'اكتب كومنت' : channel === 'visit' ? 'الزيارة كانت إزاي؟' : channel === 'whatsapp' ? 'بعت واتساب — حصل إيه؟' : 'حصل إيه؟';
     $('#rs', el).innerHTML = `
@@ -560,6 +642,7 @@ function openResult(shopId, channel = 'call', presetOutcome, presetNote) {
       <div class="muted small" style="margin-top:6px">النتيجة (لو عايز، مش لازم)</div>
       <div class="grid2">${OUTCOMES.map((o) => `<button class="chip ${R.outcome === o ? 'on' : ''}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div>
       ${sg && sg.hint ? `<div class="warn-box small">${esc(sg.hint)}</div>` : ''}
+      ${REACHED.includes(R.outcome) ? whoHtml(s, R, 'gs') + mgrHtml(s, R, 'gs') : ''}
       <div class="row between"><span class="muted small">المرحلة</span><span>${pill(R.stage)} <button class="btn ghost small" data-act="rs-stage">غيّر</button></span></div>
       ${needLaunch ? `<label class="f">تاريخ التشغيل المتفق عليه<input class="in num" type="date" id="rs-launch" value="${esc(R.launch)}"></label>` : ''}
       ${R.stage === 'رفض' || (sg && sg.reason) ? `<div class="f"><span class="muted small">السبب</span><div class="chips">${REASONS.map((r) => `<button class="chip ${R.reason === r ? 'on' : ''}" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>` : ''}
@@ -571,7 +654,7 @@ function openResult(shopId, channel = 'call', presetOutcome, presetNote) {
       ${missing.length ? `<details ${sg && sg.qual ? 'open' : ''}><summary>تفاصيل ناقصة (<span class="num">${missing.length}</span>)</summary>
         ${missing.slice(0, sg && sg.qual ? 2 : 6).map(([k, l, opts]) => `<div class="f" style="margin-bottom:10px"><span class="muted small">${esc(l)}</span><div class="chips">${opts.map((o) => `<button class="chip ${R.qual[k] === o ? 'on' : ''}" data-q="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`).join('')}
       </details>` : ''}
-      <div class="pinned"><button class="btn primary block" data-act="rs-save" ${calcOk() ? '' : 'disabled'}>${Q && Q.ids[Q.idx] === shopId ? 'حفظ والتالي' : 'حفظ'}</button></div>`;
+      <div class="pinned"><div class="err small" id="rs-gap">${gp.length ? 'ناقص: ' + esc(gp.join('، ')) : ''}</div><button class="btn primary block" data-act="rs-save" ${calcOk() ? '' : 'disabled'}>${Q && Q.ids[Q.idx] === shopId ? 'حفظ والتالي' : 'حفظ'}</button><button class="btn ghost block" data-act="rs-force" ${gp.length ? '' : 'hidden'}>سجّل ناقص</button></div>`;
   };
   el.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
@@ -581,12 +664,15 @@ function openResult(shopId, channel = 'call', presetOutcome, presetNote) {
     else if (t.dataset.r) { R.reason = t.dataset.r; draw(); }
     else if (t.dataset.q) { R.qual[t.dataset.q] = R.qual[t.dataset.q] === t.dataset.v ? '' : t.dataset.v; draw(); }
     else if (t.dataset.act === 'rs-stage') { pickStage(s, R.stage, (st) => { R.stage = st; if (st === 'رفض') { R.step = ''; R.when = null; } else { R.step ||= 'رن تاني'; } draw(); }); }
+    else if (t.dataset.g && t.dataset.g.startsWith('gs:')) { const [, k, ...rest] = t.dataset.g.split(':'); const v = rest.join(':'); if (k === 'r') { R.crole = R.crole === v ? '' : v; if (R.crole === UNK) R.cname = ''; } else if (k === 'm') { R.mgr = R.mgr === v ? '' : v; } draw(); }
+    else if (t.dataset.act === 'rs-force') { if (['مؤجل', 'رفض'].includes(R.outcome) && !R.reason) R.reason = 'ما قالش السبب'; saveResult(s, R, true); }
     else if (t.dataset.act === 'rs-save') { saveResult(s, R); }
   });
   el.addEventListener('input', (e) => {
     if (e.target.id === 'rs-step') { R.step = e.target.value; const b = $('[data-act="rs-save"]', el); if (b) b.disabled = !calcOk(); }
     if (e.target.id === 'rs-note') { R.note = e.target.value; const b = $('[data-act="rs-save"]', el); if (b) b.disabled = !calcOk(); }
     if (e.target.id === 'rs-launch') { R.launch = e.target.value; draw(); }
+    if (e.target.id === 'gs-cname' || e.target.id === 'gs-mphone') { if (e.target.id === 'gs-cname') R.cname = e.target.value; else R.mphone = e.target.value; const b = $('[data-act="rs-save"]', el); if (b) b.disabled = !calcOk(); const gq = gaps(s, R); const h = $('#rs-gap', el); if (h) h.textContent = gq.length ? 'ناقص: ' + gq.join('، ') : ''; const f = $('[data-act="rs-force"]', el); if (f) f.hidden = !gq.length; }
     if (e.target.id === 'rs-when' && e.target.value) { R.when = new Date(e.target.value).toISOString(); }
   });
   el.addEventListener('change', (e) => { if (e.target.id === 'rs-when' || e.target.id === 'rs-step') draw(); });
@@ -596,12 +682,14 @@ function pickStage(s, current, cb) {
   const el = openLayer(`<h3>المرحلة</h3><div class="page" style="padding:0">${STAGES.map((st) => `<button class="btn block" style="justify-content:flex-start" data-st="${esc(st)}">${pill(st)}${st === current ? ' <span class="muted small">(الحالية)</span>' : ''}</button>`).join('')}</div><div class="pinned"><button class="btn block" data-act="x">إلغاء</button></div>`);
   el.addEventListener('click', (e) => { const t = e.target.closest('button'); if (!t) return; if (t.dataset.st) { closeLayer(); cb(t.dataset.st); } else if (t.dataset.act === 'x') closeLayer(); });
 }
-function saveResult(s, R) {
+function saveResult(s, R, force) {
+  if (!force && gaps(s, R).length) { toast('كمّل: ' + gaps(s, R).join('، ')); return; }
   const noteOnly = R.channel === 'note' && !R.outcome; const term = TERMINAL.includes(R.stage);
   const p = { client_uuid: uuid(), shop_id: s.id, channel: R.channel, outcome: R.outcome || null, stage_after: R.stage,
     next_step: term ? null : (noteOnly ? undefined : R.step), next_step_at: term ? null : (noteOnly ? (R.when || undefined) : finalWhen(s, R.when, R.outcome)),
     reason: R.reason || null, launch_date: R.launch || null, note: R.note || null, offline: !navigator.onLine, happened_at: new Date().toISOString() };
   Object.entries(R.qual).forEach(([k, v]) => { if (v) p[k] = v; });
+  applyGate(p, s, R);
   applyLog(p); queueOp({ kind: 'log', p });
   closeLayer();
   const inQueue = Q && Q.ids[Q.idx] === s.id && $('.screen');
@@ -650,18 +738,34 @@ function openQual(shopId) {
     if (t.dataset.act === 'qe-save') { const patch = {}; QUAL.forEach(([k]) => { patch[k] = vals[k] || null; }); Object.assign(s, patch); queueOp({ kind: 'update', id: s.id, patch }); closeLayer(); toast('اتحفظ ✓'); render(); } });
   draw();
 }
+function openEditContact(cid) {
+  const c = S.contacts.find((x) => x.id === cid); if (!c) return; const s = S.shops.find((x) => x.id === c.shop_id);
+  const st = { name: c.name || '', role: ROLES.includes(c.role) ? c.role : '', kind: c.kind || 'shop' };
+  const el = openLayer('<div id="ec"></div>');
+  const draw = () => { $('#ec', el).innerHTML = `<h3>${phoneHtml(c.phone_normalized)}</h3><label class="f">الاسم<input class="in" id="ec-n" value="${esc(st.name)}"></label><div class="chips">${ROLES.map((r) => `<button class="chip ${st.role === r ? 'on' : ''}" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div><div class="muted small">نوع الرقم</div><div class="chips"><button class="chip ${st.kind === 'shop' ? 'on' : ''}" data-k="shop">رقم المحل</button><button class="chip ${st.kind === 'manager' ? 'on' : ''}" data-k="manager">رقم المسؤول</button></div><div class="pinned"><button class="btn primary block" data-act="ec-save">حفظ</button></div>`; };
+  el.addEventListener('click', (e) => { const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.r) { st.role = st.role === t.dataset.r ? '' : t.dataset.r; draw(); }
+    else if (t.dataset.k) { st.kind = t.dataset.k; draw(); }
+    else if (t.dataset.act === 'ec-save') {
+      const patch = { name: st.name.trim() || null, role: st.role || c.role, kind: st.kind }; Object.assign(c, patch); queueOp({ kind: 'cupdate', id: c.id, patch });
+      if (s && st.name.trim() && st.role) { const sp = { info_missing: false, unknown_count: 0 }; Object.assign(s, sp); queueOp({ kind: 'update', id: s.id, patch: sp }); }
+      closeLayer(); toast('اتحفظ ✓'); render(); } });
+  el.addEventListener('input', (e) => { if (e.target.id === 'ec-n') st.name = e.target.value; });
+  draw();
+}
 function openGNote(shopId) {
   const s = S.shops.find((x) => x.id === shopId);
   const el = openLayer(`<h3>ملاحظة جوجل</h3><div class="muted small">اكتب اللي شفته بكلامك (التقييم تقريبًا، وفيه شكوى توصيل ولا لأ). متنسخش كلام المراجعات.</div><textarea class="in" id="gn" rows="3">${esc(s.google_note || '')}</textarea><label class="f">رابط المحل على جوجل ماب<input class="in" id="gu" dir="ltr" value="${esc(s.google_maps_url || '')}"></label><div class="pinned"><button class="btn primary block" data-act="gn-save">حفظ</button></div>`);
   el.addEventListener('click', (e) => { if (e.target.closest('[data-act=gn-save]')) { const patch = { google_note: $('#gn', el).value.trim() || null, google_maps_url: $('#gu', el).value.trim() || null, google_checked_at: new Date().toISOString().slice(0, 10) }; Object.assign(s, patch); queueOp({ kind: 'update', id: s.id, patch }); closeLayer(); render(); } });
 }
 function openAddContact(shopId) {
-  const el = openLayer(`<h3>رقم جديد</h3><label class="f">الرقم<input class="in num" id="cn-p" dir="ltr" inputmode="tel"></label><label class="f">الاسم<input class="in" id="cn-n"></label><div class="chips" id="cn-r"><button class="chip on" data-v="مسؤول الأوردرات">مسؤول الأوردرات</button><button class="chip" data-v="صاحب القرار">صاحب القرار</button><button class="chip" data-v="تاني">تاني</button></div><div class="err" id="cn-e"></div><div class="pinned"><button class="btn primary block" data-act="cn-save">حفظ</button></div>`);
+  const el = openLayer(`<h3>رقم جديد</h3><label class="f">الرقم<input class="in num" id="cn-p" dir="ltr" inputmode="tel"></label><label class="f">الاسم<input class="in" id="cn-n"></label><div class="muted small">نوع الرقم</div><div class="chips" id="cn-k"><button class="chip" data-k="shop">رقم المحل</button><button class="chip on" data-k="manager">رقم المسؤول</button></div><div class="chips" id="cn-r"><button class="chip on" data-v="مسؤول الأوردرات">مسؤول الأوردرات</button><button class="chip" data-v="صاحب القرار">صاحب القرار</button><button class="chip" data-v="موظف">موظف</button><button class="chip" data-v="تاني">تاني</button></div><div class="err" id="cn-e"></div><div class="pinned"><button class="btn primary block" data-act="cn-save">حفظ</button></div>`);
   el.addEventListener('click', (e) => { const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.v) pickChip($('#cn-r', el), t);
+    if (t.dataset.k) pickChip($('#cn-k', el), t);
     if (t.dataset.act === 'cn-save') { const raw = $('#cn-p', el).value.trim(); const n = normPhone(raw); if (n.length < 8) { $('#cn-e', el).textContent = 'اكتب رقم صحيح'; return; }
       const dup = S.contacts.find((c) => c.phone_normalized === n);
-      const contact = { id: uuid(), shop_id: shopId, name: $('#cn-n', el).value.trim() || null, role: $('#cn-r .chip.on', el)?.dataset.v || 'مسؤول الأوردرات', phone_raw: raw, phone_normalized: n, is_primary: !primaryContact(shopId) };
+      const contact = { id: uuid(), shop_id: shopId, name: $('#cn-n', el).value.trim() || null, role: $('#cn-r .chip.on', el)?.dataset.v || 'مسؤول الأوردرات', kind: $('#cn-k .chip.on', el)?.dataset.k || 'manager', phone_raw: raw, phone_normalized: n, is_primary: !primaryContact(shopId) };
       S.contacts.push(contact); queueOp({ kind: 'contact', contact });
       { const sh = S.shops.find((x) => x.id === shopId); if (sh && sh.next_step === NEEDNUM) { const patch = { next_step: 'رن تاني', next_step_at: new Date().toISOString() }; Object.assign(sh, patch); queueOp({ kind: 'update', id: sh.id, patch }); } } closeLayer(); toast(dup ? 'اتحفظ — الرقم ده موجود على محل تاني كمان' : 'اتحفظ ✓'); if ($('.screen')) renderQueue(); else render(); } });
 }
@@ -706,15 +810,17 @@ function viewLogin(mode = 'in', msg = '') {
 
 /* ---------- events ---------- */
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-act],[data-tab],[data-shop],[data-call],[data-wa],[data-result],[data-comment],[data-open],[data-sub],[data-qo],[data-qw],[data-qm],[data-stage],[data-qual],[data-gnote],[data-addcontact],[data-visit],[data-addmall],[data-filter],[data-approve],[data-theme-set],#a-mall .chip,#a-type .chip,#a-role .chip');
+  const t = e.target.closest('[data-act],[data-tab],[data-shop],[data-call],[data-wa],[data-result],[data-comment],[data-open],[data-sub],[data-qo],[data-qw],[data-qm],[data-g],[data-editc],[data-stage],[data-qual],[data-gnote],[data-addcontact],[data-visit],[data-addmall],[data-filter],[data-approve],[data-theme-set],#a-mall .chip,#a-type .chip,#a-role .chip');
   if (!t) return;
   const d = t.dataset;
   if (t.closest('#a-mall,#a-type,#a-role') && t.classList.contains('chip')) { pickChip(t.parentElement, t); dupCheck(); return; }
   const cur = () => (Q ? S.shops.find((x) => x.id === Q.ids[Q.idx]) : null);
   if (d.call) { markCall(d.call, 'call'); if (QR && QR.shopId === d.call) QR.called = true; return; }
+  if (d.g) { if (!d.g.startsWith('qr:')) return; const s = cur(); if (!s) return; const R = qrFor(s); const [, k, ...rest] = d.g.split(':'); const v = rest.join(':'); if (k === 'r') { R.crole = R.crole === v ? '' : v; if (R.crole === UNK) R.cname = ''; } else if (k === 'm') { R.mgr = R.mgr === v ? '' : v; } renderQueue(); return; }
+  if (d.editc) return openEditContact(d.editc);
   if (d.open) { const L = tabLists(); const sub = SUBS.some(([k]) => k === S.sub) ? S.sub : 'next'; openCall(L[sub].map((x) => x.id), d.open); return; }
   if (d.sub) { S.sub = d.sub; ls.set('eka_sub', d.sub); render(); return; }
-  if (d.qo) { const s = cur(); if (!s) return; const R = qrFor(s); if (['رفض', 'مؤجل'].includes(d.qo)) { R.outcome = d.qo; return openResult(s.id, 'call', d.qo, R.note); } R.outcome = R.outcome === d.qo ? '' : d.qo; if (R.outcome !== 'كلمني بعد شوية' && R.when && Math.abs(new Date(R.when) - Date.now()) < 3600e3) R.when = null; renderQueue(); return; }
+  if (d.qo) { const s = cur(); if (!s) return; const R = qrFor(s); if (['رفض', 'مؤجل'].includes(d.qo)) { R.outcome = d.qo; return openResult(s.id, 'call', d.qo, R.note, gateSnap(R)); } R.outcome = R.outcome === d.qo ? '' : d.qo; if (R.outcome !== 'كلمني بعد شوية' && R.when && Math.abs(new Date(R.when) - Date.now()) < 3600e3) R.when = null; renderQueue(); return; }
   if (d.qw) { const s = cur(); if (!s) return; const R = qrFor(s); if (d.qw === 'pick') { R.pick = !R.pick; if (!R.pick) R.when = null; } else { R.when = R.when && Math.abs(new Date(R.when) - new Date(d.qw)) < 60e3 ? null : d.qw; R.pick = false; } renderQueue(); return; }
   if (d.qm) { const s = cur(); if (!s) return; const R = qrFor(s); R.when = new Date(Date.now() + (+d.qm) * 60e3).toISOString(); R.pick = false; renderQueue(); return; }
   if (d.tab) { S.tab = d.tab; S.view = null; while (layers.length) closeLayer(); render(); window.scrollTo(0, 0); return; }
@@ -735,10 +841,11 @@ document.addEventListener('click', async (e) => {
     case 'theme': return setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
     case 'back': history.back(); return;
     case 'queue': return startQueue();
-    case 'close-queue': Q = null; QR = null; closeLayer(); render(); return;
+    case 'close-queue': { try { if (Q && QR && S.shops.find((x) => x.id === QR.shopId) && (QR.note.trim() || QR.outcome || QR.when)) saveInline(true, true); } catch (er) { /* never trap */ } Q = null; QR = null; closeLayer(); render(); return; }
+    case 'qr-force': return saveInline(true);
     case 'q-skip': return skipCurrent();
     case 'qr-save': return saveInline();
-    case 'qr-more': { const s = cur(); if (!s) return; const R = qrFor(s); return openResult(s.id, 'call', R.outcome, R.note); }
+    case 'qr-more': { const s = cur(); if (!s) return; const R = qrFor(s); return openResult(s.id, 'call', R.outcome, R.note, gateSnap(R)); }
     case 'add': S.view = 'add'; history.pushState({ v: 1 }, ''); render(); return;
     case 'save-add': return saveAdd(false);
     case 'save-add-call': return saveAdd(true);
@@ -753,8 +860,10 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'q') { S.filters.q = e.target.value; const pos = e.target.selectionStart; render(); const q = $('#q'); q.focus(); try { q.setSelectionRange(pos, pos); } catch (er) {} }
-  if (e.target.id === 'a-phone' || e.target.id === 'a-name') dupCheck();
-  if (e.target.id === 'qr-note' && QR) { QR.note = e.target.value; const b = $('[data-act="qr-save"]'); if (b) b.disabled = !(QR.note.trim() || QR.outcome || QR.when) || ['رفض', 'مؤجل'].includes(QR.outcome); }
+  if (e.target.id === 'a-phone' || e.target.id === 'a-mphone' || e.target.id === 'a-name') dupCheck();
+  if (e.target.id === 'qr-note' && QR) { QR.note = e.target.value; refreshQr(); }
+  if (e.target.id === 'qr-cname' && QR) { QR.cname = e.target.value; refreshQr(); }
+  if (e.target.id === 'qr-mphone' && QR) { QR.mphone = e.target.value; refreshQr(); }
   if (e.target.id === 'qr-when' && e.target.value && QR) { QR.when = new Date(e.target.value).toISOString(); }
 });
 document.addEventListener('change', (e) => {

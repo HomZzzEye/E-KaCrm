@@ -170,3 +170,7 @@ textarea.qr-note { min-height: 130px; border: 2px solid var(--accent); }
 .qbar { position: sticky; bottom: 0; z-index: 3; background: var(--bg); padding: 10px 0 calc(8px + env(safe-area-inset-bottom)); }
 textarea.qr-note { min-height: 110px; }
 @media (min-width: 760px) { textarea.qr-note { min-height: 220px; } }
+.who{display:grid;gap:8px}
+.req{color:var(--danger);font-size:12px;font-weight:600}
+[hidden]{display:none!important}
+.small.err{min-height:0}
