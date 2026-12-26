@@ -90,7 +90,7 @@ input.in:focus, select.in:focus, textarea.in:focus, .btn:focus-visible, .chip:fo
 
 /* bottom nav */
 .nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 7; background: var(--surface); border-top: 1px solid var(--border);
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); height: 68px; padding-bottom: env(safe-area-inset-bottom); }
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 68px; padding-bottom: env(safe-area-inset-bottom); }
 .nav button { background: none; border: 0; cursor: pointer; display: grid; place-items: center; align-content: center; gap: 2px; font-size: 13px; color: var(--muted); }
 .nav button svg { width: 24px; height: 24px; }
 .nav button.on { color: var(--accent); font-weight: 600; }

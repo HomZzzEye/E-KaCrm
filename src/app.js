@@ -310,6 +310,7 @@ const ICON = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
   list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
   map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
+  admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 7.8-8 9-4.5-1.2-8-4-8-9V6z"/></svg>',
   more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
   sun: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
@@ -323,6 +324,7 @@ function topBar(title, back) {
 }
 function renderNav() {
   const tabs = [['today', 'النهارده', ICON.home], ['list', 'المحلات', ICON.list], ['malls', 'الخريطة', ICON.map], ['more', 'المزيد', ICON.more]];
+  if (isOwner()) tabs.splice(3, 0, ['admin', 'الأدمن', ICON.admin]);
   const nav = $('#nav'); nav.classList.remove('hidden');
   nav.innerHTML = tabs.map(([k, l, i]) => `<button class="${S.tab === k && !S.view ? 'on' : ''}" data-tab="${k}">${i}<span>${l}</span></button>`).join('');
 }
@@ -407,15 +409,47 @@ function viewMore() {
   const pending = S.profiles.filter((p) => !p.approved);
   const r = activeRound();
   return `${topBar('المزيد')}<main class="page">
-    <div class="card"><h2>${esc(S.profile?.full_name || '')}</h2><div class="muted small">${isOwner() ? 'صاحب الشغل' : 'مندوب'} · ${esc(S.session?.user?.email || '')}</div></div>
+    <div class="card"><h2>${esc(S.profile?.full_name || '')}</h2><div class="muted small">${isOwner() ? 'أدمن' : 'سيلز'} · ${esc(S.session?.user?.email || '')}</div></div>
     <div class="card"><h2>الشكل</h2><div class="chips"><button class="chip ${document.documentElement.dataset.theme !== 'light' ? 'on' : ''}" data-theme-set="dark">ليلي</button><button class="chip ${document.documentElement.dataset.theme === 'light' ? 'on' : ''}" data-theme-set="light">نهاري</button></div></div>
-    ${isOwner() ? `
-    <div class="card"><h2>الجولة</h2>${r ? `<div>${esc(r.name)}</div><div class="muted small num">${esc(r.start_date)} → ${esc(r.end_date)}</div><div class="row" style="margin-top:8px"><button class="btn" data-act="archive-round">اقفل الجولة دي</button></div>` : '<div class="muted">مفيش جولة شغالة</div>'}<div class="row" style="margin-top:8px"><button class="btn primary block" data-act="new-round">جولة جديدة</button></div></div>
-    <div class="card"><h2>طلبات دخول جديدة</h2>${pending.length ? pending.map((p) => `<div class="row between" style="padding:6px 0"><div><b>${esc(p.full_name || 'بدون اسم')}</b><div class="muted small">${esc(p.email || '')}</div></div><button class="btn" data-approve="${esc(p.id)}">فعّله</button></div>`).join('') : '<div class="muted">مفيش طلبات</div>'}</div>
-    <div class="card"><h2>الفريق</h2>${S.profiles.filter((p) => p.approved).map((p) => `<div class="row between" style="padding:4px 0"><span>${esc(p.full_name || p.email)}</span><span class="muted small">${p.role === 'owner' ? 'صاحب الشغل' : 'مندوب'} · <span class="num">${S.shops.filter((s) => s.assigned_to === p.id && !TERMINAL.includes(s.stage)).length}</span> محل</span></div>`).join('')}<div class="muted small" style="margin-top:6px">مندوب جديد؟ ابعتله الرابط يعمل حساب، وبعدين فعّله من هنا.</div></div>` : ''}
     <button class="btn block" data-act="refresh">حدّث البيانات</button>
     <button class="btn ghost block" data-act="logout">خروج</button>
   </main>`;
+}
+const openCount = (pid) => S.shops.filter((s) => s.assigned_to === pid && !TERMINAL.includes(s.stage)).length;
+function viewAdmin() {
+  const pending = S.profiles.filter((p) => !p.approved);
+  const reps = S.profiles.filter((p) => p.approved && p.role !== 'owner');
+  const on = reps.filter((p) => p.active !== false); const off = reps.filter((p) => p.active === false);
+  const r = activeRound();
+  return `${topBar('الأدمن')}<main class="page">
+    <div class="card"><h2>طلبات دخول جديدة</h2>${pending.length ? pending.map((p) => `<div class="row between" style="padding:6px 0"><div><b>${esc(p.full_name || 'بدون اسم')}</b><div class="muted small">${esc(p.email || '')}</div></div><button class="btn" data-approve="${esc(p.id)}">فعّله</button></div>`).join('') : '<div class="muted">مفيش طلبات</div>'}</div>
+    <div class="card"><h2>السيلز</h2>${on.length ? on.map((p) => `<div class="row between" style="padding:6px 0"><div><b>${esc(p.full_name || p.email)}</b><div class="muted small"><span class="num">${openCount(p.id)}</span> محل</div></div><button class="btn" data-stoprep="${esc(p.id)}">إيقاف</button></div>`).join('') : '<div class="muted">مفيش سيلز شغال</div>'}${off.map((p) => `<div class="row between" style="padding:6px 0"><div><span class="muted">${esc(p.full_name || p.email)}</span><div class="muted small">موقوف</div></div><button class="btn ghost" data-approve="${esc(p.id)}">رجّعه</button></div>`).join('')}<div class="muted small" style="margin-top:6px">سيلز جديد؟ ابعتله الرابط يعمل حساب، وبعدين فعّله من هنا.</div></div>
+    <div class="card"><h2>الجولة</h2>${r ? `<div>${esc(r.name)}</div><div class="muted small num">${esc(r.start_date)} → ${esc(r.end_date)}</div><div class="row" style="margin-top:8px"><button class="btn" data-act="archive-round">اقفل الجولة دي</button></div>` : '<div class="muted">مفيش جولة شغالة</div>'}<div class="row" style="margin-top:8px"><button class="btn primary block" data-act="new-round">جولة جديدة</button></div></div>
+    <div class="card muted small">عشان تمسح محل: افتح المحل وانزل لآخر الصفحة.</div>
+  </main>`;
+}
+function confirmStopRep(pid) {
+  const p = S.profiles.find((x) => x.id === pid); if (!p) return;
+  const el = openLayer(`<h3>إيقاف ${esc(p.full_name || p.email)}</h3><div>مش هيقدر يستخدم التطبيق، ومحلاته (<span class="num">${openCount(pid)}</span>) هترجع من غير سيلز. سجل مكالماته بيفضل، وتقدر ترجّعه في أي وقت.</div><div class="pinned"><button class="btn primary block" id="stop-ok">أوقفه</button><button class="btn ghost block" id="x-no">إلغاء</button></div>`);
+  $('#x-no', el).onclick = () => closeLayer();
+  $('#stop-ok', el).onclick = async () => {
+    const { error } = await sb.rpc('set_rep_active', { target: pid, turn_on: false });
+    if (error) { toast(friendlyErr(error)); return; }
+    await loadAll(); closeLayer(); toast('اتوقف ✓'); render();
+  };
+}
+function confirmDeleteShop(id) {
+  const s = S.shops.find((x) => x.id === id); if (!s) return;
+  const el = openLayer(`<h3>مسح ${esc(s.name)}</h3><div class="warn-box">هيتمسح المحل وأرقامه وكل سجله نهائي، ومفيش رجوع.</div><label class="f">اكتب اسم المحل للتأكيد<input class="in" id="del-name" autocomplete="off" placeholder="${esc(s.name)}"></label><div class="pinned"><button class="btn block" id="del-ok" style="color:var(--danger)">امسح نهائي</button><button class="btn ghost block" id="x-no">إلغاء</button></div>`);
+  $('#x-no', el).onclick = () => closeLayer();
+  $('#del-ok', el).onclick = async () => {
+    if ($('#del-name', el).value.trim() !== s.name.trim()) { toast('الاسم مش مطابق'); return; }
+    if (S.outbox.length) { toast('استنى لما التسجيلات المستنية تتبعت'); flush(); return; }
+    const { error } = await sb.rpc('delete_shop', { target: id });
+    if (error) { toast(friendlyErr(error)); return; }
+    S.shops = S.shops.filter((x) => x.id !== id); S.contacts = S.contacts.filter((c) => c.shop_id !== id); delete S.acts[id]; saveCache();
+    closeLayer(); toast('اتمسح ✓'); setTimeout(() => history.back(), 80);
+  };
 }
 function viewShop(id) {
   const s = S.shops.find((x) => x.id === id); if (!s) return `${topBar('المحل', true)}<main class="page"><div class="empty">المحل ده مش موجود</div></main>`;
@@ -426,7 +460,7 @@ function viewShop(id) {
   const entry = (a) => `<div class="cm"><div class="cm-h"><b>${esc(chanLabel(a.channel))}${a.outcome ? ' — ' + esc(a.outcome) : ''}${a.stage_after && a.stage_after !== a.stage_before ? ` <span class="muted small">← ${esc(a.stage_after)}</span>` : ''}</b><span class="muted small">${esc(fmtFull(a.happened_at))}</span></div>${a.note_text ? `<div class="cm-t">${esc(a.note_text)}</div>` : ''}<div class="muted small">${esc(profileName(a.user_id))}${a.next_step_set ? ` · الجاية: ${esc(a.next_step_set)} ${esc(fmtWhen(a.next_step_at_set))}` : ''}${a.pending ? ' · مستني يتبعت' : ''}</div></div>`;
   return `${topBar(esc(s.name), true)}<main class="page">
     <div class="card hero">
-      <div class="row between">${pill(s.stage)}<span class="muted small">${s.assigned_to ? 'مع: ' + esc(profileName(s.assigned_to)) : 'من غير مندوب'}</span></div>
+      <div class="row between">${pill(s.stage)}<span class="muted small">${s.assigned_to ? 'مع: ' + esc(profileName(s.assigned_to)) : 'من غير سيلز'}</span></div>
       <div class="muted" style="margin-top:6px">${esc(s.mall)} · ${esc(s.shop_type)}</div>
       ${c ? `<div class="muted small" style="margin-top:10px">${esc(c.name || 'الرقم')}${c.name ? ' · ' + esc(c.role) : ''}</div><div class="phone-big">${phoneHtml(c.phone_normalized)}</div>` : '<div class="warn-box" style="margin-top:10px">مفيش رقم لسه</div>'}
       ${!isOwner() && canEdit ? `<button class="btn primary block" style="margin-top:10px" data-visit="${esc(id)}">سجّل زيارة</button>` : ''}
@@ -437,10 +471,11 @@ function viewShop(id) {
     ${s.agreed_launch_date ? `<div class="muted small">تاريخ التشغيل: <span class="num">${esc(s.agreed_launch_date)}</span></div>` : ''}
     ${canEdit ? `<button class="btn primary block" data-comment="${esc(id)}">اكتب كومنت</button><div class="grid2"><button class="btn" data-result="${esc(id)}">سجّل نتيجة</button><button class="btn" data-stage="${esc(id)}">غيّر المرحلة</button></div>` : ''}
     <div class="card"><h2>الكومنتات والسجل</h2>${acts.length || s.legacy_notes ? `${acts.map(entry).join('')}${s.legacy_notes ? `<div class="cm"><div class="cm-h"><b>من نوشن (قبل التطبيق)</b></div><div class="cm-t">${esc(s.legacy_notes)}</div></div>` : ''}` : '<div class="muted">لسه مفيش كومنتات.</div>'}</div>
-    ${isOwner() ? `<label class="f">المندوب<select class="in" data-assign="${esc(id)}"><option value="">من غير مندوب</option>${S.profiles.filter((p) => p.approved).map((p) => `<option value="${esc(p.id)}" ${s.assigned_to === p.id ? 'selected' : ''}>${esc(p.full_name || p.email)}</option>`).join('')}</select></label>` : ''}
+    ${isOwner() ? `<label class="f">السيلز<select class="in" data-assign="${esc(id)}"><option value="">من غير سيلز</option>${S.profiles.filter((p) => p.approved && p.active !== false).map((p) => `<option value="${esc(p.id)}" ${s.assigned_to === p.id ? 'selected' : ''}>${esc(p.full_name || p.email)}</option>`).join('')}</select></label>` : ''}
     <div class="card"><h2>الأرقام</h2>${cs.map((x) => `<div class="row between" style="padding:4px 0"><span>${esc(x.name || 'بدون اسم')} <span class="muted small">(${x.kind === 'manager' ? 'رقم المسؤول' : 'رقم المحل'}${ROLES.includes(x.role) ? ' · ' + esc(x.role) : ''})</span>${canEdit ? ` <button class="btn ghost small" data-editc="${esc(x.id)}">عدّل</button>` : ''}</span><a href="tel:${esc(x.phone_normalized)}" data-call="${esc(id)}">${phoneHtml(x.phone_normalized)}</a></div>`).join('') || '<div class="muted">مفيش أرقام</div>'}${canEdit ? `<button class="btn" style="margin-top:8px" data-addcontact="${esc(id)}">+ رقم تاني</button>` : ''}</div>
     <div class="card"><h2>البيانات</h2>${QUAL.map(([k, l]) => `<div class="row between" style="padding:4px 0"><span class="muted small">${esc(l)}</span><span>${esc(s[k] ?? 'لسه')}</span></div>`).join('')}${canEdit ? `<button class="btn" style="margin-top:8px" data-qual="${esc(id)}">عدّل البيانات</button>` : ''}</div>
     <div class="card"><h2>جوجل</h2><div>${esc(s.google_note || 'لسه محدش كتب ملاحظة')}</div>${s.google_checked_at ? `<div class="muted small">اتشاف يوم <span class="num">${esc(s.google_checked_at)}</span></div>` : ''}<div class="row" style="margin-top:8px"><a class="btn" href="${esc(gUrl)}" target="_blank" rel="noopener">افتح في جوجل</a>${canEdit ? `<button class="btn" data-gnote="${esc(id)}">اكتب ملاحظة</button>` : ''}</div></div>
+    ${isOwner() ? `<button class="btn ghost block" data-delshop="${esc(id)}" style="color:var(--danger)">مسح المحل نهائي</button>` : ''}
   </main>`;
 }
 const chanLabel = (c) => ({ call: 'مكالمة', whatsapp: 'واتساب', visit: 'زيارة', note: 'ملاحظة', stage_change: 'تغيير مرحلة', assignment: 'تحويل', import: 'استيراد' }[c] || c);
@@ -800,11 +835,11 @@ function openNewRound() {
 function render() {
   const app = $('#app');
   if (!S.session) { $('#nav').classList.add('hidden'); app.innerHTML = viewLogin(); return; }
-  if (S.profile && !S.profile.approved) { $('#nav').classList.add('hidden'); app.innerHTML = `${topBar('E-KaCrm')}<main class="page"><div class="empty"><h2>حسابك مستني التفعيل</h2><div>صاحب الشغل لازم يفعّلك الأول. أول ما يفعّلك افتح تاني.</div><button class="btn" data-act="refresh">جرّب تاني</button><button class="btn ghost" data-act="logout">خروج</button></div></main>`; renderSync(); return; }
+  if (S.profile && (!S.profile.approved || S.profile.active === false)) { $('#nav').classList.add('hidden'); app.innerHTML = `${topBar('E-KaCrm')}<main class="page"><div class="empty"><h2>حسابك مستني التفعيل</h2><div>صاحب الشغل لازم يفعّلك الأول. أول ما يفعّلك افتح تاني.</div><button class="btn" data-act="refresh">جرّب تاني</button><button class="btn ghost" data-act="logout">خروج</button></div></main>`; renderSync(); return; }
   renderNav();
   if (S.view?.startsWith('shop:')) { const id = S.view.slice(5); app.innerHTML = viewShop(id); if (!S.acts[id] && navigator.onLine) loadActs(id).then(() => { if (S.view === 'shop:' + id) { app.innerHTML = viewShop(id); renderSync(); } }); }
   else if (S.view?.startsWith('add')) { app.innerHTML = viewAdd(S.view.split(':')[1]); }
-  else app.innerHTML = ({ today: viewToday, list: viewList, malls: viewMalls, more: viewMore }[S.tab])();
+  else app.innerHTML = ({ today: viewToday, list: viewList, malls: viewMalls, more: viewMore, admin: isOwner() ? viewAdmin : viewToday }[S.tab] || viewToday)();
   renderSync();
 }
 function viewLogin(mode = 'in', msg = '') {
@@ -821,7 +856,7 @@ function viewLogin(mode = 'in', msg = '') {
 
 /* ---------- events ---------- */
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-act],[data-tab],[data-shop],[data-call],[data-wa],[data-result],[data-comment],[data-open],[data-sub],[data-qo],[data-qw],[data-qm],[data-g],[data-editc],[data-stage],[data-qual],[data-gnote],[data-addcontact],[data-visit],[data-addmall],[data-filter],[data-approve],[data-theme-set],#a-mall .chip,#a-type .chip,#a-role .chip');
+  const t = e.target.closest('[data-act],[data-tab],[data-shop],[data-call],[data-wa],[data-result],[data-comment],[data-open],[data-sub],[data-qo],[data-qw],[data-qm],[data-g],[data-editc],[data-stage],[data-qual],[data-gnote],[data-addcontact],[data-visit],[data-addmall],[data-filter],[data-approve],[data-stoprep],[data-delshop],[data-theme-set],#a-mall .chip,#a-type .chip,#a-role .chip');
   if (!t) return;
   const d = t.dataset;
   if (t.closest('#a-mall,#a-type,#a-role') && t.classList.contains('chip')) { pickChip(t.parentElement, t); dupCheck(); return; }
@@ -847,6 +882,8 @@ document.addEventListener('click', async (e) => {
   if (d.addmall) { S.view = 'add:' + d.addmall; history.pushState({ v: 1 }, ''); render(); return; }
   if (d.filter) { S.filters[d.filter] = !S.filters[d.filter]; render(); return; }
   if (d.themeSet) return setTheme(d.themeSet);
+  if (d.stoprep) { confirmStopRep(d.stoprep); return; }
+  if (d.delshop) { confirmDeleteShop(d.delshop); return; }
   if (d.approve) { const { error } = await sb.rpc('approve_user', { target: d.approve }); if (error) toast(friendlyErr(error)); else { toast('اتفعّل ✓'); await loadAll(); render(); } return; }
   switch (d.act) {
     case 'theme': return setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
