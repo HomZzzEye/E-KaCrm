@@ -6,7 +6,7 @@ const sb = createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefr
 
 /* ---------- constants ---------- */
 const STAGES = ['لسه ما اتكلمناش', 'ما وصلناش لصاحب القرار', 'اتكلمنا', 'مهتم', 'وافق على التجربة', 'مضى', 'اتسجل في البوت', 'مؤجل', 'رفض'];
-const MARKS = ['○', '1', '2', '3', '4', '5', '✓', '⏸', '✕'];
+const MARKS = ['○', '', '', '', '', '', '✓', '⏸', '✕'];
 const TERMINAL = ['اتسجل في البوت', 'رفض'];
 const HOT = ['مهتم', 'وافق على التجربة'];
 const OUTCOMES = ['ما ردش', 'مشغول', 'رقم مقفول', 'رقم غلط', 'كلمني بعد شوية', 'كلمت الموظف', 'كلمت صاحب القرار', 'اتكلمنا', 'اتأجل الميعاد', 'مهتم', 'وافق على التجربة', 'مؤجل', 'رفض'];
@@ -88,7 +88,7 @@ const me = () => S.session?.user?.id;
 const isOwner = () => S.profile?.role === 'owner';
 const activeRound = () => S.rounds.find((r) => r.status === 'active') || null;
 const stageIdx = (s) => Math.max(0, STAGES.indexOf(s));
-const pill = (s) => `<span class="pill st${stageIdx(s)}">${MARKS[stageIdx(s)]} ${esc(s)}</span>`;
+const pill = (s) => `<span class="pill st${stageIdx(s)}">${MARKS[stageIdx(s)] ? `${MARKS[stageIdx(s)]} ` : ''}${esc(s)}</span>`;
 const contactsOf = (id) => S.contacts.filter((c) => c.shop_id === id).sort((a, b) => (b.is_primary - a.is_primary));
 const primaryContact = (id) => contactsOf(id)[0] || null;
 const profileName = (id) => S.profiles.find((p) => p.id === id)?.full_name || '';
