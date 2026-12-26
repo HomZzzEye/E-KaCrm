@@ -20,7 +20,9 @@ const WAITNUM = 'مستني رقم المسؤول';
 const MGRNEED = 'دوّر على رقم المسؤول';
 const QUAL = [
   ['current_delivery', 'بيوصل إزاي دلوقتي', ['يومية', 'طيارين بتوعهم', 'تطبيقات بس', 'مفيش توصيل', 'تاني']],
-  ['orders_per_day', 'طلبات في اليوم', ['أقل من 10', '10–30', '30–60', 'أكتر من 60', 'مش عارف']],
+  ['orders_per_day', 'طلبات التوصيل في اليوم (رقم)', 'num'],
+  ['couriers_count', 'عنده كام طيار', 'num'],
+  ['courier_daily_pay', 'بيدفع للطيار كام في اليوم (جنيه)', 'num'],
   ['peak_time', 'وقت الزحمة', ['الغدا', 'العشا', 'طول اليوم', 'بالليل متأخر', 'مش عارف']],
   ['who_pays_delivery', 'مين بيدفع التوصيل', ['الزبون', 'المحل', 'بالنص']],
   ['monthly_delivery_spend', 'بيصرف كام على التوصيل في الشهر (تقريبي)', ['أقل من 3000', '3000–8000', 'أكتر من 8000', 'مش عارف']],
@@ -48,6 +50,8 @@ const ls = {
 };
 
 /* ---------- phone helpers ---------- */
+const toDigits = (v) => String(v || '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\D/g, '').slice(0, 5);
+const qualInput = (k, opts, val) => opts === 'num' ? `<input class="in num" inputmode="numeric" data-qn="${k}" value="${esc(val ?? '')}">` : `<div class="chips">${opts.map((o) => `<button class="chip ${val === o ? 'on' : ''}" data-q="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
 function normPhone(raw) {
   let d = String(raw || '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g, (c) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/\D/g, '');
   if (d.startsWith('0020')) d = d.slice(4); else if (d.startsWith('20') && d.length === 12) d = d.slice(2);
@@ -422,6 +426,7 @@ function viewShop(id) {
       <div class="row between">${pill(s.stage)}<span class="muted small">${s.assigned_to ? 'مع: ' + esc(profileName(s.assigned_to)) : 'من غير مندوب'}</span></div>
       <div class="muted" style="margin-top:6px">${esc(s.mall)} · ${esc(s.shop_type)}</div>
       ${c ? `<div class="muted small" style="margin-top:10px">${esc(c.name || 'الرقم')}${c.name ? ' · ' + esc(c.role) : ''}</div><div class="phone-big">${phoneHtml(c.phone_normalized)}</div>` : '<div class="warn-box" style="margin-top:10px">مفيش رقم لسه</div>'}
+      ${!isOwner() && canEdit ? `<button class="btn primary block" style="margin-top:10px" data-visit="${esc(id)}">سجّل زيارة</button>` : ''}
       <div class="grid2" style="margin-top:10px">${c ? `<a class="btn primary" href="tel:${esc(c.phone_normalized)}" data-call="${esc(id)}">${ICON.phone} اتصل</a><button class="btn wa" data-wa="${esc(id)}">واتساب</button>` : `<button class="btn primary" data-addcontact="${esc(id)}">ضيف رقم</button><span></span>`}</div>
     </div>
     ${s.info_missing ? `<div class="warn-box small">ناقص بيانات: ${esc(gapLine(s))}</div>` : ''}
@@ -431,7 +436,7 @@ function viewShop(id) {
     <div class="card"><h2>الكومنتات والسجل</h2>${acts.length || s.legacy_notes ? `${acts.map(entry).join('')}${s.legacy_notes ? `<div class="cm"><div class="cm-h"><b>من نوشن (قبل التطبيق)</b></div><div class="cm-t">${esc(s.legacy_notes)}</div></div>` : ''}` : '<div class="muted">لسه مفيش كومنتات.</div>'}</div>
     ${isOwner() ? `<label class="f">المندوب<select class="in" data-assign="${esc(id)}"><option value="">من غير مندوب</option>${S.profiles.filter((p) => p.approved).map((p) => `<option value="${esc(p.id)}" ${s.assigned_to === p.id ? 'selected' : ''}>${esc(p.full_name || p.email)}</option>`).join('')}</select></label>` : ''}
     <div class="card"><h2>الأرقام</h2>${cs.map((x) => `<div class="row between" style="padding:4px 0"><span>${esc(x.name || 'بدون اسم')} <span class="muted small">(${x.kind === 'manager' ? 'رقم المسؤول' : 'رقم المحل'}${ROLES.includes(x.role) ? ' · ' + esc(x.role) : ''})</span>${canEdit ? ` <button class="btn ghost small" data-editc="${esc(x.id)}">عدّل</button>` : ''}</span><a href="tel:${esc(x.phone_normalized)}" data-call="${esc(id)}">${phoneHtml(x.phone_normalized)}</a></div>`).join('') || '<div class="muted">مفيش أرقام</div>'}${canEdit ? `<button class="btn" style="margin-top:8px" data-addcontact="${esc(id)}">+ رقم تاني</button>` : ''}</div>
-    <div class="card"><h2>البيانات</h2>${QUAL.map(([k, l]) => `<div class="row between" style="padding:4px 0"><span class="muted small">${esc(l)}</span><span>${esc(s[k] || 'لسه')}</span></div>`).join('')}${canEdit ? `<button class="btn" style="margin-top:8px" data-qual="${esc(id)}">عدّل البيانات</button>` : ''}</div>
+    <div class="card"><h2>البيانات</h2>${QUAL.map(([k, l]) => `<div class="row between" style="padding:4px 0"><span class="muted small">${esc(l)}</span><span>${esc(s[k] ?? 'لسه')}</span></div>`).join('')}${canEdit ? `<button class="btn" style="margin-top:8px" data-qual="${esc(id)}">عدّل البيانات</button>` : ''}</div>
     <div class="card"><h2>جوجل</h2><div>${esc(s.google_note || 'لسه محدش كتب ملاحظة')}</div>${s.google_checked_at ? `<div class="muted small">اتشاف يوم <span class="num">${esc(s.google_checked_at)}</span></div>` : ''}<div class="row" style="margin-top:8px"><a class="btn" href="${esc(gUrl)}" target="_blank" rel="noopener">افتح في جوجل</a>${canEdit ? `<button class="btn" data-gnote="${esc(id)}">اكتب ملاحظة</button>` : ''}</div></div>
   </main>`;
 }
@@ -542,6 +547,7 @@ function renderQueue(open) {
         ${last ? `<div class="muted small">آخر مرة: ${esc(last.outcome || chanLabel(last.channel))} — ${esc(fmtWhen(last.happened_at))}</div>` : s.no_answer_streak ? `<div class="muted small">ما ردش <span class="num">${s.no_answer_streak}</span> مرات</div>` : ''}
         ${s.google_note ? `<div class="warn-box small">جوجل: ${esc(s.google_note)}</div>` : ''}
         ${(s.unknown_count || 0) >= 2 ? '<div class="warn-box small">الليد ده ناقص من مرتين — حاول تعرف الاسم النهارده</div>' : ''}${whoHtml(s, R, 'qr')}${contactsHtml(s)}
+        ${!isOwner() ? `<button class="btn primary block" data-visit="${esc(s.id)}">سجّل زيارة</button>` : ''}
         <div class="q-actions">
           ${c ? `<a class="btn primary" href="tel:${esc(c.phone_normalized)}" data-call="${esc(s.id)}">${ICON.phone} اتصل</a><button class="btn wa" data-wa="${esc(s.id)}">واتساب</button>` : `<button class="btn primary" data-addcontact="${esc(s.id)}">ضيف رقم</button><span></span>`}
         </div>
@@ -632,7 +638,7 @@ function openResult(shopId, channel = 'call', presetOutcome, presetNote, presetG
   };
   const draw = () => {
     const sg = R.outcome ? suggestion(s, R.outcome) : null;
-    const missing = QUAL.filter(([k]) => !s[k]);
+    const missing = QUAL.filter(([k]) => s[k] == null || s[k] === '');
     const gp = gaps(s, R);
     const needLaunch = R.stage === 'مضى';
     const title = channel === 'note' ? 'اكتب كومنت' : channel === 'visit' ? 'الزيارة كانت إزاي؟' : channel === 'whatsapp' ? 'بعت واتساب — حصل إيه؟' : 'حصل إيه؟';
@@ -652,10 +658,11 @@ function openResult(shopId, channel = 'call', presetOutcome, presetNote, presetG
         <input class="in num" type="datetime-local" id="rs-when" value="${R.when ? toLocalInput(R.when) : ''}" style="margin-top:8px">
         <div class="small" style="margin-top:4px">${R.when ? '<b>' + esc(fmtWhen(R.when)) + '</b>' : '<span class="muted">' + (finalWhen(s, null, R.outcome) ? 'من غير ميعاد: بيرجع ' + esc(fmtWhen(finalWhen(s, null, R.outcome))) : 'ميعاده زي ما هو: ' + esc(fmtWhen(s.next_step_at))) + '</span>'}</div></div>`}
       ${missing.length ? `<details ${sg && sg.qual ? 'open' : ''}><summary>تفاصيل ناقصة (<span class="num">${missing.length}</span>)</summary>
-        ${missing.slice(0, sg && sg.qual ? 2 : 6).map(([k, l, opts]) => `<div class="f" style="margin-bottom:10px"><span class="muted small">${esc(l)}</span><div class="chips">${opts.map((o) => `<button class="chip ${R.qual[k] === o ? 'on' : ''}" data-q="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`).join('')}
+        ${missing.slice(0, sg && sg.qual ? 2 : 6).map(([k, l, opts]) => `<div class="f" style="margin-bottom:10px"><span class="muted small">${esc(l)}</span>${qualInput(k, opts, R.qual[k])}</div>`).join('')}
       </details>` : ''}
       <div class="pinned"><div class="err small" id="rs-gap">${gp.length ? 'ناقص: ' + esc(gp.join('، ')) : ''}</div><button class="btn primary block" data-act="rs-save" ${calcOk() ? '' : 'disabled'}>${Q && Q.ids[Q.idx] === shopId ? 'حفظ والتالي' : 'حفظ'}</button><button class="btn ghost block" data-act="rs-force" ${gp.length ? '' : 'hidden'}>سجّل ناقص</button></div>`;
   };
+  el.addEventListener('input', (e) => { const k = e.target.dataset.qn; if (k) R.qual[k] = toDigits(e.target.value); });
   el.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.o && R.outcome === t.dataset.o) { R.outcome = ''; R.stage = s.stage; R.step = s.next_step || ''; R.when = null; R.reason = ''; draw(); }
@@ -730,9 +737,10 @@ function openStageChange(shopId) {
   });
 }
 function openQual(shopId) {
-  const s = S.shops.find((x) => x.id === shopId); const vals = {}; QUAL.forEach(([k]) => (vals[k] = s[k] || ''));
+  const s = S.shops.find((x) => x.id === shopId); const vals = {}; QUAL.forEach(([k]) => (vals[k] = s[k] ?? ''));
   const el = openLayer('<div id="qe"></div>');
-  const draw = () => { $('#qe', el).innerHTML = `<h3>بيانات ${esc(s.name)}</h3>${QUAL.map(([k, l, opts]) => `<div class="f"><span class="muted small">${esc(l)}</span><div class="chips">${opts.map((o) => `<button class="chip ${vals[k] === o ? 'on' : ''}" data-q="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`).join('')}<div class="pinned"><button class="btn primary block" data-act="qe-save">حفظ</button></div>`; };
+  const draw = () => { $('#qe', el).innerHTML = `<h3>بيانات ${esc(s.name)}</h3>${QUAL.map(([k, l, opts]) => `<div class="f"><span class="muted small">${esc(l)}</span>${qualInput(k, opts, vals[k])}</div>`).join('')}<div class="pinned"><button class="btn primary block" data-act="qe-save">حفظ</button></div>`; };
+  el.addEventListener('input', (e) => { const k = e.target.dataset.qn; if (k) vals[k] = toDigits(e.target.value); });
   el.addEventListener('click', (e) => { const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.q) { vals[t.dataset.q] = vals[t.dataset.q] === t.dataset.v ? '' : t.dataset.v; draw(); }
     if (t.dataset.act === 'qe-save') { const patch = {}; QUAL.forEach(([k]) => { patch[k] = vals[k] || null; }); Object.assign(s, patch); queueOp({ kind: 'update', id: s.id, patch }); closeLayer(); toast('اتحفظ ✓'); render(); } });
