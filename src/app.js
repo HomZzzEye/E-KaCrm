@@ -19,14 +19,16 @@ const REACHED = ['كلمت الموظف', 'كلمت صاحب القرار', 'ا�
 const WAITNUM = 'مستني رقم المسؤول';
 const MGRNEED = 'دوّر على رقم المسؤول';
 const QUAL = [
-  ['current_delivery', 'بيوصل إزاي دلوقتي', ['يومية', 'طيارين بتوعهم', 'تطبيقات بس', 'مفيش توصيل', 'تاني']],
   ['orders_per_day', 'طلبات التوصيل في اليوم (رقم)', 'num'],
+  ['current_delivery', 'بيوصل إزاي دلوقتي', ['يومية', 'طيارين بتوعهم', 'تطبيقات بس', 'مفيش توصيل', 'تاني']],
   ['couriers_count', 'عنده كام طيار', 'num'],
   ['courier_daily_pay', 'بيدفع للطيار كام في اليوم (جنيه)', 'num'],
+  ['top_areas', 'أكتر مناطق بيوصلها', 'area'],
+  ['farthest_area', 'أبعد منطقة بيوصلها', 'area'],
+  ['fee_near', 'الزبون بيدفع كام في القريب (جنيه)', 'num'],
+  ['fee_far', 'الزبون بيدفع كام في البعيد (جنيه)', 'num'],
   ['peak_time', 'وقت الزحمة', ['الغدا', 'العشا', 'طول اليوم', 'بالليل متأخر', 'مش عارف']],
   ['who_pays_delivery', 'مين بيدفع التوصيل', ['الزبون', 'المحل', 'بالنص']],
-  ['monthly_delivery_spend', 'بيصرف كام على التوصيل في الشهر (تقريبي)', ['أقل من 3000', '3000–8000', 'أكتر من 8000', 'مش عارف']],
-  ['customers_distance', 'الزباين قريبين ولا بعيد', ['قريبين', 'بعيد', 'الاتنين', 'مش عارف']],
 ];
 const WA_TEMPLATES = [
   ['بعد مكالمة مردش عليها', 'السلام عليكم يا {contact}، أنا {me} من أوام. حاولت أكلمك بخصوص توصيل طلبات {shop}. إمتى وقت مناسب أكلمك؟'],
@@ -51,7 +53,8 @@ const ls = {
 
 /* ---------- phone helpers ---------- */
 const toDigits = (v) => String(v || '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\D/g, '').slice(0, 5);
-const qualInput = (k, opts, val) => opts === 'num' ? `<input class="in num" inputmode="numeric" data-qn="${k}" value="${esc(val ?? '')}">` : `<div class="chips">${opts.map((o) => `<button class="chip ${val === o ? 'on' : ''}" data-q="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+const knownAreas = () => [...new Set(S.shops.flatMap((x) => [x.farthest_area, ...String(x.top_areas || '').split(/[،,]/)]).map((v) => (v || '').trim()).filter(Boolean))];
+const qualInput = (k, opts, val) => opts === 'area' ? `<input class="in" list="areas-${k}" data-qt="${k}" value="${esc(val ?? '')}"><datalist id="areas-${k}">${knownAreas().map((a) => `<option value="${esc(a)}"></option>`).join('')}</datalist>` : opts === 'num' ? `<input class="in num" inputmode="numeric" data-qn="${k}" value="${esc(val ?? '')}">` : `<div class="chips">${opts.map((o) => `<button class="chip ${val === o ? 'on' : ''}" data-q="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
 function normPhone(raw) {
   let d = String(raw || '').replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g, (c) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/\D/g, '');
   if (d.startsWith('0020')) d = d.slice(4); else if (d.startsWith('20') && d.length === 12) d = d.slice(2);
@@ -662,7 +665,7 @@ function openResult(shopId, channel = 'call', presetOutcome, presetNote, presetG
       </details>` : ''}
       <div class="pinned"><div class="err small" id="rs-gap">${gp.length ? 'ناقص: ' + esc(gp.join('، ')) : ''}</div><button class="btn primary block" data-act="rs-save" ${calcOk() ? '' : 'disabled'}>${Q && Q.ids[Q.idx] === shopId ? 'حفظ والتالي' : 'حفظ'}</button><button class="btn ghost block" data-act="rs-force" ${gp.length ? '' : 'hidden'}>سجّل ناقص</button></div>`;
   };
-  el.addEventListener('input', (e) => { const k = e.target.dataset.qn; if (k) R.qual[k] = toDigits(e.target.value); });
+  el.addEventListener('input', (e) => { const { qn, qt } = e.target.dataset; if (qn) R.qual[qn] = toDigits(e.target.value); if (qt) R.qual[qt] = e.target.value.trim(); });
   el.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.o && R.outcome === t.dataset.o) { R.outcome = ''; R.stage = s.stage; R.step = s.next_step || ''; R.when = null; R.reason = ''; draw(); }
@@ -740,7 +743,7 @@ function openQual(shopId) {
   const s = S.shops.find((x) => x.id === shopId); const vals = {}; QUAL.forEach(([k]) => (vals[k] = s[k] ?? ''));
   const el = openLayer('<div id="qe"></div>');
   const draw = () => { $('#qe', el).innerHTML = `<h3>بيانات ${esc(s.name)}</h3>${QUAL.map(([k, l, opts]) => `<div class="f"><span class="muted small">${esc(l)}</span>${qualInput(k, opts, vals[k])}</div>`).join('')}<div class="pinned"><button class="btn primary block" data-act="qe-save">حفظ</button></div>`; };
-  el.addEventListener('input', (e) => { const k = e.target.dataset.qn; if (k) vals[k] = toDigits(e.target.value); });
+  el.addEventListener('input', (e) => { const { qn, qt } = e.target.dataset; if (qn) vals[qn] = toDigits(e.target.value); if (qt) vals[qt] = e.target.value.trim(); });
   el.addEventListener('click', (e) => { const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.q) { vals[t.dataset.q] = vals[t.dataset.q] === t.dataset.v ? '' : t.dataset.v; draw(); }
     if (t.dataset.act === 'qe-save') { const patch = {}; QUAL.forEach(([k]) => { patch[k] = vals[k] || null; }); Object.assign(s, patch); queueOp({ kind: 'update', id: s.id, patch }); closeLayer(); toast('اتحفظ ✓'); render(); } });
