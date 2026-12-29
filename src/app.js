@@ -318,6 +318,23 @@ const ICON = {
   phone: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
 };
 
+/* ---------- install ---------- */
+let installEvt = null;
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const installBtn = () => (installed() ? '' : '<button class="btn primary block" data-act="install">ثبّت التطبيق على الموبايل</button>');
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+window.addEventListener('appinstalled', () => { installEvt = null; toast('اتثبّت ✓ هتلاقيه مع تطبيقات الموبايل'); });
+async function installApp() {
+  if (installEvt) { const ev = installEvt; installEvt = null; ev.prompt(); return; }
+  const w = openLayer(`<h2>تثبيت التطبيق</h2>
+    <p>لو متثبت قبل كده هتلاقيه في تطبيقات الموبايل باسم E-KaCrm.</p>
+    <p><b>من كروم:</b> افتح القايمة (التلات نقط)، ودوّر على سطر فيه «تثبيت» أو «اختصار» أو «الشاشة الرئيسية».</p>
+    <p><b>لو مش لاقيه:</b> انسخ اللينك وافتحه في متصفح سامسونج، ومن قايمته اختار «إضافة الصفحة إلى» ثم «الشاشة الرئيسية».</p>
+    <p><b>آيفون:</b> من سفاري دوس مشاركة، ثم «إضافة إلى الشاشة الرئيسية».</p>
+    <button class="btn block" data-copy>انسخ اللينك</button>`);
+  w.querySelector('[data-copy]').onclick = async () => { const url = location.origin + location.pathname; try { await navigator.clipboard.writeText(url); toast('اتنسخ ✓'); } catch (e) { toast(url); } };
+}
+
 /* ---------- top bar & nav ---------- */
 function topBar(title, back) {
   return `<header class="top">${back ? `<button class="icon-btn" data-act="back" aria-label="رجوع">${ICON.back}</button>` : ''}<h1>${title}</h1><span id="syncdot" class="dot"></span>${themeBtn()}</header>`;
@@ -368,6 +385,7 @@ function viewToday() {
   const daysLeft = r ? Math.max(0, Math.ceil((endOfDay(new Date(r.end_date)) - new Date()) / 864e5)) : null;
   const canStart = (sub === 'next' || sub === 'skipped') && list.length;
   return `${topBar('<img class="logo" src="logo.png" alt="E-KaCrm">')}<main class="page">
+    ${installBtn()}
     <div class="card row">${ring(signed, r?.min_target || 10)}<div class="grow"><h2>${r ? esc(r.name) : 'مفيش جولة شغالة'}</h2>
       <div class="muted small">${r ? `مضى <b class="num">${signed}</b> من <b class="num">${r.min_target}</b> · الهدف <span class="num">${r.stretch_target}</span> · فاضل <span class="num">${daysLeft}</span> يوم` : isOwner() ? 'اعمل جولة من «المزيد»' : 'صاحب الشغل لسه ما فتحش جولة'}</div>
       <div style="margin-top:6px">كلمت <b class="num big">${L.called}</b> من <b class="num">${L.total}</b> النهارده</div></div></div>
@@ -411,6 +429,7 @@ function viewMore() {
   return `${topBar('المزيد')}<main class="page">
     <div class="card"><h2>${esc(S.profile?.full_name || '')}</h2><div class="muted small">${isOwner() ? 'أدمن' : 'سيلز'} · ${esc(S.session?.user?.email || '')}</div></div>
     <div class="card"><h2>الشكل</h2><div class="chips"><button class="chip ${document.documentElement.dataset.theme !== 'light' ? 'on' : ''}" data-theme-set="dark">ليلي</button><button class="chip ${document.documentElement.dataset.theme === 'light' ? 'on' : ''}" data-theme-set="light">نهاري</button></div></div>
+    ${installBtn()}
     <button class="btn block" data-act="refresh">حدّث البيانات</button>
     <button class="btn ghost block" data-act="logout">خروج</button>
   </main>`;
@@ -851,7 +870,7 @@ function viewLogin(mode = 'in', msg = '') {
       <div class="${msg.startsWith('✓') ? 'muted' : 'err'}" id="l-msg">${esc(msg)}</div>
       <button class="btn primary block" data-act="${mode === 'up' ? 'signup' : 'signin'}">${mode === 'up' ? 'اعمل حساب' : 'دخول'}</button>
       <button class="btn ghost block" data-act="${mode === 'up' ? 'to-in' : 'to-up'}">${mode === 'up' ? 'عندي حساب' : 'أول مرة؟ اعمل حساب'}</button>
-    </div></main>`;
+    </div>${installBtn()}</main>`;
 }
 
 /* ---------- events ---------- */
@@ -888,6 +907,7 @@ document.addEventListener('click', async (e) => {
   switch (d.act) {
     case 'theme': return setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
     case 'back': history.back(); return;
+    case 'install': return installApp();
     case 'queue': return startQueue();
     case 'close-queue': { try { if (Q && QR && S.shops.find((x) => x.id === QR.shopId) && (QR.note.trim() || QR.outcome || QR.when)) saveInline(true, true); } catch (er) { /* never trap */ } Q = null; QR = null; closeLayer(); render(); return; }
     case 'qr-force': return saveInline(true);
